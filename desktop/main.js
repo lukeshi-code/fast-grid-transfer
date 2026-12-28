@@ -14,6 +14,7 @@ const views = { home: 'index.html', encoder: 'encoder/index.html', decoder: 'dec
 const windows = new Map();
 const archives = new Map();
 const check = process.argv.find(a => /^--grid-check=[0-9a-f]{32}$/.test(a))?.split('=')[1];
+if (check) app.commandLine.appendSwitch('force-device-scale-factor', '1');
 const portable = process.env.PORTABLE_EXECUTABLE_DIR;
 if (check || portable) {
   const dir = check ? path.join(app.getPath('temp'), 'grid-check-' + check) : path.join(portable, 'FastGridData');

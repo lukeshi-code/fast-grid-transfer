@@ -87,6 +87,18 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
       assert.deepEqual(fs.readFileSync(result), Buffer.from(original));
       log.push(width + 'px: AprilTag, dual grid, RaptorQ, disk, SHA-256 and bytes passed');
     }
+    // Reproduce the compact Windows desktop used by the hosted runner.
+    openView('encoder').setContentSize(1008, 680);
+    const compact = await run(encoder, async () => {
+      for (let i = 0; i < 80 && (innerWidth !== 1008 || innerHeight !== 680); i++) {
+        await new Promise(r => setTimeout(r, 50));
+      }
+      autoSizeCanvas();
+      const bounds = canvases.map(c => c.getBoundingClientRect());
+      return [innerWidth, innerHeight, ...bounds.map(r => Math.round(r.width * devicePixelRatio))];
+    });
+    log.push('Window and live grid widths: ' + compact.join(', '));
+    assert.deepEqual(compact, [1008, 680, 720, 720]);
     await decoder.executeJavaScript('startBtn.click()', true);
     await run(decoder, async () => {
       for (let i = 0; i < 80 && !picker.open; i++) await new Promise(r => setTimeout(r, 50));
