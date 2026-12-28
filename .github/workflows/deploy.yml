@@ -26,6 +26,7 @@ jobs:
           cp index.html _site/
           cp -r encoder _site/
           cp -r decoder _site/
+          cp -r shared _site/
           cp -r vendor _site/
 
       - name: Upload artifact

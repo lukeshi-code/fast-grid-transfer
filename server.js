@@ -91,6 +91,7 @@ function handleHealth(req, res) {
     ok: true,
     app: 'fast-grid-transfer',
     features: {
+      diskReceive: true,
       deltaCollect: true,
       deltaArchive: true,
       deltaApply: true,
@@ -535,8 +536,11 @@ function safeTargetPath(root, rel) {
   return target;
 }
 
+const receive = require('./scripts/receive')(path.join(os.homedir(), 'FastGridDownloads'), sendJson);
+
 function handler(req, res) {
   var urlPath = req.url.split('?')[0];
+  if (urlPath.startsWith('/api/receive/')) return receive(req, res, urlPath);
   if (req.method === 'GET' && urlPath === '/api/health') {
     handleHealth(req, res);
     return;

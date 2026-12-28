@@ -60,7 +60,7 @@
     .summary-label { color: var(--dim); display: block; font-size: 0.76rem; margin-bottom: 4px; }
     .summary-head strong { display: block; font-size: 1.05rem; line-height: 1.25; }
     .summary-percent { color: var(--accent); font-size: 2rem; font-weight: 800; line-height: 1; min-width: 84px; text-align: right; }
-    .summary-detail { color: var(--dim); font-size: 0.84rem; line-height: 1.35; margin-top: 8px; }
+    .summary-detail { overflow-wrap: anywhere; color: var(--dim); font-size: 0.84rem; line-height: 1.35; margin-top: 8px; }
     .quick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
     .quick-item { border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; padding: 8px; background: rgba(0,0,0,0.13); min-height: 58px; }
     .quick-item span { color: var(--dim); display: block; font-size: 0.72rem; margin-bottom: 4px; }
@@ -100,6 +100,7 @@
     <h1>Fast Grid Decoder</h1>
     <p>Capture the <a href="../encoder/">Fast Grid Encoder</a> tab/window. Two workers decode whole frames concurrently; the next frame goes to whichever worker is idle.</p>
 
+    <label class="check"><input id="disk" type="checkbox" disabled>Stream to local Node.js (save only, no Delta Apply)</label>
     <button id="start">Start Screen Capture</button>
     <button id="stop" class="danger" disabled>Stop</button>
     <button id="download" class="secondary" disabled>Download File</button>
@@ -122,6 +123,7 @@
       </div>
       <div class="summary-detail" id="detail">Waiting for screen capture.</div>
       <div class="progress"><div class="fill" id="progress"></div></div>
+      <div class="summary-detail" id="quality"></div>
       <div class="quick-grid">
         <div class="quick-item"><span>Speed</span><strong id="speed-text">-</strong></div>
         <div class="quick-item"><span>ETA</span><strong id="eta-text">-</strong></div>
@@ -140,7 +142,18 @@
 
   <main><div class="preview" id="preview"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas><div class="capture-placeholder" id="capture-placeholder"><strong>Direct track capture active</strong><span>High-resolution preview is disabled to maximize capture throughput.</span></div></div></main>
 
+  <script src="../shared/stream-header.js"></script>
+  <script src="transfer.js"></script>
   <script>
+    var disk = document.getElementById('disk');
+    var diskAvailable = false;
+    var writer = null;
+    var savedPath = '';
+    var quality = new TransferQuality();
+    var qualityText = document.getElementById('quality');
+    setInterval(function() {
+      if (stream) { updateRate(); renderSummary(); }
+    }, 1000);
     var startBtn = document.getElementById('start');
     var stopBtn = document.getElementById('stop');
     var downloadBtn = document.getElementById('download');
@@ -270,7 +283,7 @@
     var lastCaptureCount = 0;
     var lastScanCount = 0;
     var lastCompletedCount = 0;
-    var lastAcceptedCount = 0;
+    var lastUniqueCount = 0;
     var lastDeliveredFps = 0;
     var lastCaptureFps = 0;
     var lastFps = 0;
@@ -320,7 +333,7 @@
         var failedScan = state.scan;
         state.busy = false;
         state.scan = null;
-        if (failedScan) recordGridSlotResult([]);
+        if (failedScan) { recordGridSlotResult([]); quality.record(performance.now(), 0, 0); }
         resolveFingerprintScan(failedScan, false);
         detailEl.textContent = err.message || 'Worker error';
         lastDebug = { stage: 'worker-error', error: err.message || 'Worker error', worker: workerIndex };
@@ -334,6 +347,9 @@
       var scan = state.scan;
       state.busy = false;
       state.scan = null;
+      if (!stream || !scan) { dispatchQueuedScans(); return; }
+      var before = receivedPackets;
+      var previousId = currentTransferId;
       completedScans++;
 
       var roiBox = null;
@@ -345,6 +361,7 @@
       if (msg.type === 'frames') {
         for (var i = 0; i < msg.frames.length; i++) {
           var frame = msg.frames[i];
+          if (!stream) break;
           handleAcceptedFrame(frame);
           roiBox = unionBbox(roiBox, frame.bbox);
           if (frame.gridSlot != null && roiSlots.indexOf(frame.gridSlot) === -1) roiSlots.push(frame.gridSlot);
@@ -361,6 +378,8 @@
         recordScanMiss('worker-error');
       }
 
+      var delta = receivedPackets - (previousId === currentTransferId ? before : 0);
+      quality.record(performance.now(), roiSlots.length, Math.min(roiSlots.length, delta));
       recordGridSlotResult(roiSlots);
       if (roiSlots.length >= EXPECTED_GRIDS && roiBox && scan) {
         updateRoiFromWorker(roiBox, roiSlots, scan);
@@ -381,6 +400,7 @@
 
     async function startCapture() {
       resetState();
+      disk.disabled = true;
       try {
         await initRaptor();
         stream = await navigator.mediaDevices.getDisplayMedia({
@@ -422,6 +442,7 @@
         statusEl.textContent = 'Capturing';
         detailEl.textContent = '';
       } catch (err) {
+        disk.disabled = !diskAvailable;
         statusEl.textContent = 'Capture failed';
         detailEl.textContent = err.message || String(err);
       }
@@ -438,7 +459,12 @@
       return raptorReady;
     }
 
-    function stopCapture() {
+    function stopCapture(finalizing) {
+      if (finalizing !== true) {
+        if (writer) writer.cancel();
+        writer = null;
+        disk.disabled = !diskAvailable;
+      }
       captureSession++;
       if (raf != null) {
         if (scanCallbackType === 'video' && typeof video.cancelVideoFrameCallback === 'function') {
@@ -500,7 +526,7 @@
       lastCaptureCount = 0;
       lastScanCount = 0;
       lastCompletedCount = 0;
-      lastAcceptedCount = 0;
+      lastUniqueCount = 0;
       lastDeliveredFps = 0;
       lastCaptureFps = 0;
       roi = null;
@@ -546,6 +572,11 @@
     }
 
     function resetTransferState(nextTransferId) {
+      if (writer) writer.cancel();
+      writer = null;
+      savedPath = '';
+      quality = new TransferQuality();
+      lastUniqueCount = lastPacketRate = lastVisualRate = lastSuccess = 0;
       currentTransferId = nextTransferId || '';
       seenPackets = Object.create(null);
       recentVisualFrames = new Map();
@@ -1163,6 +1194,7 @@
         expectedTotal = frame.totalSourceSymbols;
         expectedChunkCount = frame.blockCount;
         decodedChunks = new Array(expectedChunkCount);
+        if (disk.checked) writer = new DiskWriter(expectedChunkCount);
         initGrid(expectedTotal);
       }
       if (frame.totalSourceSymbols !== expectedTotal || frame.blockCount !== expectedChunkCount || frame.blockIndex >= expectedChunkCount) return;
@@ -1186,12 +1218,23 @@
       updateProgress();
       updateStableDetail();
       if (decoded) {
-        decodedChunks[frame.blockIndex] = new Uint8Array(decoded);
+        var bytes = decoded instanceof Uint8Array ? decoded : new Uint8Array(decoded);
+        decodedChunks[frame.blockIndex] = writer ? true : bytes;
         completedChunkCount++;
         markRecoveredCells(frame.sourceOffset, frame.sourceSymbols);
         try { raptorDecoders[frame.blockIndex].free(); } catch (_) {}
         delete raptorDecoders[frame.blockIndex];
-        if (completedChunkCount !== expectedChunkCount) return;
+        var last = completedChunkCount === expectedChunkCount;
+        if (last) {
+          stopCapture(true);
+          startBtn.disabled = true;
+          statusEl.textContent = 'Verifying';
+        }
+        if (writer) {
+          writeBlock(writer, frame.blockIndex, bytes);
+          return;
+        }
+        if (!last) return;
         var totalLength = decodedChunks.reduce(function(sum, chunk) { return sum + chunk.length; }, 0);
         var packed = new Uint8Array(totalLength);
         var offset = 0;
@@ -1199,10 +1242,40 @@
           packed.set(chunk, offset);
           offset += chunk.length;
         });
-        finishDecode(packed).catch(function(err) {
-          statusEl.textContent = 'Verify failed';
-          detailEl.textContent = err.message || String(err);
-        });
+        decodedChunks = [];
+        finishDecode(packed).catch(transferFailed).finally(enableCapture);
+      }
+    }
+
+    function enableCapture() {
+      startBtn.disabled = false;
+      disk.disabled = !diskAvailable;
+    }
+
+    function transferFailed(err) {
+      stopCapture();
+      statusEl.textContent = 'Transfer failed';
+      detailEl.textContent = err.message || String(err);
+      renderSummary();
+      renderDiagnostics();
+    }
+
+    async function writeBlock(active, index, bytes) {
+      try {
+        var saved = await active.write(index, bytes);
+        if (writer !== active) return;
+        if (saved) {
+          writer = null;
+          savedPath = saved;
+          statusEl.textContent = 'Saved';
+          detailEl.textContent = saved;
+          applyResult.textContent = 'Use browser download mode for Delta Apply.';
+          enableCapture();
+        }
+        renderSummary();
+        renderDiagnostics();
+      } catch (err) {
+        if (writer === active) transferFailed(err);
       }
     }
 
@@ -1333,10 +1406,8 @@
       var captureFps = Math.round((capturedFrames - lastCaptureCount) / elapsed);
       var fps = Math.round((scanCount - lastScanCount) / elapsed);
       var completedFps = Math.round((completedScans - lastCompletedCount) / elapsed);
-      var acceptedDelta = acceptedCount - lastAcceptedCount;
-      var effectiveSlots = Math.max(0, completedScans * EXPECTED_GRIDS - repeatedVisualFrames);
-      var success = effectiveSlots ? Math.round(Math.min(1, acceptedCount / effectiveSlots) * 100) : 0;
-      lastPacketRate = acceptedDelta / elapsed;
+      var success = quality.snapshot(now).signal;
+      lastPacketRate = (receivedPackets - lastUniqueCount) / elapsed;
       lastVisualRate = lastPacketRate * PAYLOAD_BYTES;
       if (transferStartedAt && receivedPackets) {
         var transferElapsed = Math.max(0.001, (now - transferStartedAt) / 1000);
@@ -1360,7 +1431,7 @@
       lastCaptureCount = capturedFrames;
       lastScanCount = scanCount;
       lastCompletedCount = completedScans;
-      lastAcceptedCount = acceptedCount;
+      lastUniqueCount = receivedPackets;
       renderDiagnostics();
       renderSummary();
     }
@@ -1469,7 +1540,11 @@
     }
 
     function renderSummary() {
-      var pct = decodedBlob ? 100 : (expectedTotal ? Math.min(99, Math.round(Math.min(receivedPackets, expectedTotal) / expectedTotal * 100)) : 0);
+      var q = quality.snapshot(performance.now());
+      lastSuccess = q.signal;
+      qualityText.textContent = '5s · Both grids ' + q.full + '% · Redundant ' + q.redundant + '%' +
+        (writer ? ' · On disk ' + writer.written + '/' + writer.count : '');
+      var pct = decodedBlob || savedPath ? 100 : (expectedTotal ? Math.min(99, Math.round(Math.min(receivedPackets, expectedTotal) / expectedTotal * 100)) : 0);
       transferPercent.textContent = pct + '%';
       progress.style.width = pct + '%';
       packetText.textContent = receivedPackets + ' unique / ' + (expectedTotal || '?') + ' target';
@@ -1485,7 +1560,7 @@
         ? ('Now ' + formatRate(lastPacketRate, lastVisualRate) + '\nAvg ' + formatRate(averagePacketRate, averageVisualRate))
         : '-';
       var remaining = expectedTotal ? Math.max(0, expectedTotal - receivedPackets) : 0;
-      etaText.textContent = remaining && lastPacketRate > 0 ? formatDuration(remaining / lastPacketRate) : (decodedBlob ? 'Done' : '-');
+      etaText.textContent = remaining && lastPacketRate > 0 ? formatDuration(remaining / lastPacketRate) : (decodedBlob || savedPath ? 'Done' : '-');
 
       var signalLabel = 'Waiting';
       if (scanCount) {
@@ -1494,7 +1569,7 @@
         else signalLabel = 'Searching';
         signalLabel += ' (' + lastSuccess + '%)';
       }
-      signalText.textContent = signalLabel;
+      signalText.textContent = stream && q.stalled ? 'Stalled ≥5s' : signalLabel;
 
       var mode = roi ? 'ROI locked' : 'Full scan';
       mode += ', ' + countBusyWorkers() + '/' + WORKER_COUNT + ' busy';
@@ -1598,7 +1673,7 @@
           ['Repair packets', repairPacketCount],
           ['Failed source packets', failedPacketCount],
           ['Recovered source', recoveredSourceSymbols.length ? summarizeList(recoveredSourceSymbols) : '-'],
-          ['SHA-256', decodedBlob ? 'ok' : 'pending']
+          ['SHA-256', decodedBlob || savedPath ? 'ok' : 'pending']
         ]]
       ];
       diagnostics.innerHTML = '<h2>Diagnostics</h2>' + sections.map(function(section) {
@@ -1609,15 +1684,9 @@
     }
 
     async function finishDecode(packed) {
-      stopCapture();
-      statusEl.textContent = 'Complete';
+      statusEl.textContent = 'Verifying';
       detailEl.textContent = '';
-      var file = await parseStream(packed);
-      if (file.sha256) {
-        detailEl.textContent = '';
-        var digest = new Uint8Array(await crypto.subtle.digest('SHA-256', file.bytes));
-        if (!equalBytes(digest, file.sha256)) throw new Error('SHA-256 mismatch; transfer is not complete/correct');
-      }
+      var file = await verifyBrowserFile(packed);
       decodedName = file.name;
       decodedBlob = new Blob([file.bytes], { type: 'application/octet-stream' });
       downloadBtn.disabled = false;
@@ -1633,28 +1702,6 @@
       renderSummary();
       renderDiagnostics();
       downloadBtn.click();
-    }
-
-    async function parseStream(buf) {
-      if (buf[0] !== 70 || buf[1] !== 71 || buf[2] !== 83 || buf[3] !== 50) throw new Error('Invalid stream header');
-      var version = buf[4] || 1;
-      var flags = buf[5] || 0;
-      var nameLen = readU16(buf, 6);
-      var fileSize = readU32(buf, 8);
-      var hashLen = version >= 3 ? readU32(buf, 12) : 0;
-      var nameStart = version >= 3 ? 48 : 16;
-      var dataStart = nameStart + nameLen;
-      var name = new TextDecoder().decode(buf.slice(nameStart, dataStart)) || 'file.bin';
-      var raw = version >= 4 && (flags & 8) ? buf.slice(dataStart) : buf.slice(dataStart, dataStart + fileSize);
-      var data = version >= 4 && (flags & 8) ? await decompressGzip(raw) : raw;
-      data = data.slice(0, fileSize);
-      var sha256 = hashLen === 32 ? buf.slice(16, 48) : null;
-      return { name: name, bytes: data, sha256: sha256 };
-    }
-
-    async function decompressGzip(bytes) {
-      if (typeof DecompressionStream === 'undefined') throw new Error('This browser cannot decompress gzip streams');
-      return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     }
 
     async function applyDeltaPackage() {
@@ -1735,6 +1782,9 @@
       try {
         var response = await fetch('/api/health');
         var data = await readJsonResponse(response);
+        diskAvailable = !!(response.ok && data.features && data.features.diskReceive &&
+          ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
+        disk.disabled = !diskAvailable || !!stream;
         if (!response.ok || !data.features || !data.features.deltaApply) throw new Error('Delta apply API is not available.');
       } catch (err) {
         setApplyResult('Backend is old or not running from this project. Close the server window, run run-fast-grid.bat again, then reload this page.', 'err');
@@ -1778,15 +1828,6 @@
       applyResult.className = 'apply-result' + (kind ? ' ' + kind : '');
     }
 
-    function equalBytes(a, b) {
-      if (!a || !b || a.length !== b.length) return false;
-      var diff = 0;
-      for (var i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-      return diff === 0;
-    }
-
-    function readU16(buf, offset) { return buf[offset] | (buf[offset + 1] << 8); }
-    function readU32(buf, offset) { return (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0; }
     function fmtBox(box) { return [box.x, box.y, box.width, box.height].map(function(value) { return Math.round(value); }).join(','); }
     function valueOrDash(value) { return value == null || value === '' ? '-' : value; }
     function summarizeList(values) { var shown = values.slice(0, 30).join(','); return shown + (values.length > 30 ? ' ... +' + (values.length - 30) : ''); }

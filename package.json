@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "collect-changes": "node scripts/collect-changes.js",
-    "test": "node --test test/test.js",
+    "test": "node --test test/test.js test/receive.test.js",
     "start": "node server.js"
   },
   "keywords": ["file-transfer", "air-gapped", "screen-capture", "visual-grid"],

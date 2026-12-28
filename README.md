@@ -152,3 +152,29 @@ server.js                       Local static server
 Best results come from sharing the encoder tab/window directly, keeping browser zoom at 100%, and making the grid large on screen. This is still an experimental visual channel; use it only in environments where you are authorized to transfer the data.
 
 The decoder preview draws debug boxes while capturing: yellow is the current scan window, blue is the smoothed ROI, and green is the latest detected grid box with sync-line confidence.
+
+## Decoder quality and local disk output
+
+Signal measures the fraction of readable grid slots over the last five seconds.
+Both grids counts scans where both slots decoded. Redundant counts readable slots
+that added no new packet, including repeats and already completed blocks.
+Speed and ETA use new packets only. Byte rates estimate encoded payload throughput.
+After five seconds without new packets during a transfer, the decoder shows Stalled.
+
+Browser download remains the default and supports Delta Apply. For large files,
+run Node.js locally, open the decoder on localhost and select **Stream to local Node.js**
+before starting capture. Use a recent Chromium browser. Only accept trusted sources.
+The local server stages each decoded block (up to 16 MiB) in the user's
+`FastGridDownloads` directory. It reads the blocks in order, decompresses gzip if
+needed and verifies file length and SHA-256 before publishing the file in a new
+`received-*` subdirectory. The decoder shows the final path. Allow disk space for
+both the encoded stream and the output. Disk mode requires FGS2 v4 and saves TAR
+archives without applying them.
+
+At most two decoded blocks can await disk acknowledgement. If disk writes fall
+behind, retry at a lower encoder frame rate. Stop cancels pending work. The server
+cleans up incomplete sessions after 30 minutes between writes. A server crash
+can leave hidden `.incoming-*` directories. There is no cross-restart resume.
+
+Run `npm test` with Node.js 22.6+ or 24 LTS. The HTTP tests use in-memory duplex
+streams and a temporary directory, so they do not need a listening port.
