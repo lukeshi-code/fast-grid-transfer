@@ -4,6 +4,8 @@ _ext.cnf
 _key.tmp
 _csr.tmp
 node_modules/
+dist/
+FastGridData/
 extension/
 .DS_Store
 Thumbs.db

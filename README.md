@@ -1,183 +1,60 @@
-# Fast Grid Transfer
+# Fast Grid Transfer · Windows x64
 
-Experimental browser-based file transfer through a high-density colored screen grid.
+[下载最新免安装版](https://github.com/lukeshi-code/fast-grid-transfer/releases/latest)　·　[查看构建记录](https://github.com/lukeshi-code/fast-grid-transfer/actions/workflows/windows.yml)
 
-The [GitHub Pages version](https://lukeshi-code.github.io/fast-grid-transfer/) supports visual encoding and browser downloads. Delta transfers and streaming directly to disk require the local Node.js server.
+通过屏幕上的四色双网格传输文件。发送端播放网格，接收端采集可见的窗口或屏幕，经 RaptorQ 纠错后校验文件长度和 SHA-256。适用于接收端能看到发送端画面的场景，例如已获授权的远程桌面会话。应用本身不建立远程桌面连接。
 
-The encoder renders binary frames as two parallel 360 x 112 visual grids with 324 x 108 segmented data rows, four AprilTag 3 tag36h11 fiducial markers per grid, per-frame color calibration bars, and sync lines. The segmented layout uses rows between the corner markers without changing grid dimensions or pixels per cell. A Web Worker packages the selected file or folder stream, gzip-compresses it when useful, and encodes independent 16 MB RFC6330 RaptorQ chunks. The decoder captures the encoder tab/window, detects the AprilTags through a vendored WASM detector, samples each data grid through a homography, restores the RaptorQ chunks, verifies SHA-256, and downloads the file.
+## 启动
 
-## Use
+在两端的 Windows x64 电脑上运行同一个 `FastGridTransfer-版本号-win-x64.exe`。普通文件传输可离线使用，无需单独安装 Node.js、浏览器或服务器。运行时会自动解压到临时目录，请预留空间。
 
-On Windows, double-click the only startup file:
+- 建议将 EXE 放进可写文件夹。程序优先在旁边的 `FastGridData` 保存设置和缓存，目录不可写时使用当前用户的应用数据目录。
+- 当前 EXE 未签名。可运行 `Get-FileHash .\FastGridTransfer-*-win-x64.exe -Algorithm SHA256`，将结果与同次发布的 `.sha256` 文件核对。
+- 只在获准传输的环境中使用。网格画面能被其他观看者解码，校验用于检查数据完整性，无法提供保密性或确认发送者。
 
-```text
-run-fast-grid.bat
+## 传输文件
+
+1. 发送端打开 **发送文件**，选择单个文件或文件夹。文件夹会以 TAR 归档传输。
+2. 接收端打开 **接收文件**，按需选择保存目录，点击 **开始采集**。从缩略图中选中能看到两个完整网格的窗口或屏幕。
+3. 发送端点击 **播放**。保持画面可见，避免最小化或遮挡。若网格过小，请使用 **全屏显示**。如果进度停滞，可降低发送帧率。
+4. 等待接收端显示 **已保存**，按界面上的完整路径取回文件。默认位置为 `%USERPROFILE%\FastGridDownloads\received-随机后缀\`，每次传输独立保存。
+
+默认开启 **分块写入磁盘**。程序先把数据块暂存到接收目录下的 `.incoming-*` 文件夹，按序合并并在需要时解压，校验成功后才生成最终文件。请预留能同时容纳传输数据和还原文件的磁盘空间。取消分块写入后，文件在内存中还原，可选择 **另存为** 或应用增量包。
+
+## 代码增量
+
+1. 打开 **制作增量包**，选择 Git 或 SVN 工作目录。生成变更清单需要对应的命令行工具，打包还需 `tar.exe`。访问 SVN 远程版本可能需要联网。
+2. Git 基准版本填上次传输的提交或已有标签，目标版本通常为 `HEAD`。默认的 `last-transfer` 需要自行创建，也可直接填提交号。SVN 请指定起止版本并选择 SVN 模式。变更列表按版本比较，文件内容来自当前工作目录，请先确认工作区状态。
+3. 输出目录必须是新目录或空目录。TAR 请指定输出目录以外的新文件名。勾选 **生成后打开发送窗口** 可自动播放。
+4. 如需直接应用，接收端应在采集前取消 **分块写入磁盘**。接收完成后展开 **应用增量包**，核对目标目录并确认。应用会覆盖同名文件，默认跳过 `deleted.txt` 中的删除操作。先备份，且仅应用可信增量包。
+5. 可选的文件占用检查依赖 Microsoft Sysinternals Handle，详见 [工具说明](tools/README.txt)。强制结束进程可能丢失未保存的修改。
+
+## 协议与实现
+
+- V14 仅使用 4 色，每单元 2 位。每幅网格 360 × 112 单元，分段数据区 324 × 108。每幅网格共 8748 字节，含 56 字节帧头和 8692 字节 RaptorQ 包，其中符号数据 8688 字节。
+- 每次刷新显示上下两个网格，按可用区域和设备像素比适配。接收端使用 AprilTag 3 定位、颜色校准和透视采样。尽量保证每个单元至少有一个完整的设备像素。
+- 传输流按最多 16 MiB 分块，交错发送源符号与纠错符号。小文件在 gzip 有收益时压缩。接收端计算最近五秒的有效采样比例，重复帧不计入新增吞吐量。
+- Electron 主进程管理原生窗口、文件对话框、采集授权及磁盘写入。界面、Worker 和 WASM 均从本地加载，使用隔离的预加载接口通信。项目已停止维护独立 Web 入口。
+- 第三方组件的许可证见 [AprilTag 3](vendor/apriltag3/LICENSE) 和 [RaptorQ](vendor/raptorq/LICENSE)。
+
+## 开发与发布
+
+在 Windows x64 上准备 Node.js 24、npm、Git 和 tar。首次安装依赖与构建需要网络。
+
+```powershell
+npm ci
+npm test
+npm start
 ```
 
-It starts the local server and opens the home page. From there choose `Encoder`, `Decoder`, or `Delta Packager`.
+关闭应用后，按以下顺序运行桌面测试、构建及成品测试。
 
-Manual start:
-
-```bash
-node server.js
+```powershell
+npm run smoke
+npm run dist
+npm run smoke:portable
 ```
 
-Open:
+产物在 `dist\`。桌面测试使用隔离的临时目录和程序自身生成的发送画面，覆盖三种网格尺寸、取消选择、实时采集、文件还原和增量包自动播放，不读取用户桌面。
 
-```text
-http://localhost:3000/encoder/
-http://localhost:3000/decoder/
-```
-
-Workflow:
-
-1. Open the encoder and choose a file or folder.
-2. Click `Fullscreen Grid` on the encoder if you want a larger visual signal. The canvas size is chosen automatically from the visible grid area.
-3. Open the decoder and click `Start Screen Capture`.
-4. In the browser picker, choose the encoder tab/window.
-5. Wait for all frames to be captured; the decoder downloads the rebuilt file.
-
-Folder transfers are streamed as a `.tar` archive so the encoder does not need to build a ZIP in memory first.
-
-## Delta Code Directory Transfer
-
-For large code directories, generate a small delta package from Git or SVN metadata and transfer only the changed files.
-
-Open the visual packager:
-
-```text
-http://localhost:3000/delta/
-```
-
-Fill in the repository path, Git base or SVN revision range, then click `Build Delta Package`.
-
-For code directory transfer, open `Delta Packager`, build the delta package, review the changed file list, and let it open the encoder automatically.
-
-If the decoder cannot overwrite files because another process is using them, install the bundled lock helper:
-
-```text
-tools\install-handle.bat
-```
-
-Then restart `run-fast-grid.bat`. The decoder can use `Check File Locks` and `Close Locking Processes` in the Apply Delta panel.
-
-Git example:
-
-```bash
-npm run collect-changes -- --repo C:\work\project --base last-transfer --head HEAD --out transfer-delta --tar
-```
-
-SVN example:
-
-```bash
-npm run collect-changes -- --repo C:\work\project --vcs svn --from 1234 --to HEAD --out transfer-delta --tar
-```
-
-The output directory contains:
-
-```text
-transfer-delta/
-  files/          changed files, preserving repository paths
-  manifest.json  VCS metadata and changed/deleted/skipped entries
-  files.txt      included file list
-  deleted.txt    deleted file list
-transfer-delta.tar
-```
-
-Send `transfer-delta.tar` with the encoder `Load File` button, or send the `transfer-delta` folder with `Load Folder`.
-
-Recommended Git workflow:
-
-1. After a successful full transfer, create or move a baseline tag in the source repository:
-
-   ```bash
-   git tag -f last-transfer HEAD
-   ```
-
-2. On the next transfer, collect only changes since that tag:
-
-   ```bash
-   npm run collect-changes -- --repo C:\work\project --base last-transfer --out transfer-delta --tar
-   ```
-
-3. After the delta has been received and applied, move the baseline tag again.
-
-To create a portable zip for another Windows machine, run:
-
-```text
-package-windows.bat
-```
-
-The target machine still needs Node.js installed.
-
-## Protocol
-
-- Transport: browser screen capture of a colored pixel grid.
-- Visual grid: 360 x 112 cells.
-- Data region: 324 x 108 segmented cells; calibration and sync rows remain reserved.
-- Encoding uses four colors and 2 bits per data cell. Each V14 grid carries 8748 bytes, including a 56-byte frame header and an 8692-byte RaptorQ packet (8688 bytes of symbol data). The decoder accepts only frames with the 2-bit format.
-- The encoder fits both grids as a pair and aligns cells to whole device pixels when possible. If the low-resolution warning appears, enlarge the window or switch to Fullscreen Grid. Below one device pixel per cell, some data cells cannot be displayed.
-- Parallelism: the encoder displays two independent grids per playback tick; the decoder can accept both packets from one captured screen frame.
-- Frame payload: raw frame bytes minus a 56-byte binary visual-frame header.
-- FEC: RFC6330 RaptorQ via the vendored Apache-2.0 `raptorq` WASM package.
-- Repair scheduling: RaptorQ repair packets are interleaved into the visual playback cycle instead of being sent only after all source packets.
-- Completion: the decoder finishes as soon as the RaptorQ decoder reconstructs the full stream; it does not wait for every original source packet number.
-- Compression: for sources up to 32 MiB, the encoder tries browser `CompressionStream('gzip')` and transmits gzip bytes only when they are smaller than the original stream; the decoder restores with `DecompressionStream`. Larger sources use a bounded-memory raw stream so loading does not require full-file copies.
-- Visual positioning: four AprilTag 3 tag36h11 markers are detected by vendored `apriltag-js-standalone` WASM assets; marker centers define a homography for perspective-correct sampling.
-- The calibration rows repeat the four data colors. The decoder samples positions shared with earlier V14 four-color senders.
-- Frame integrity: CRC32C checksum per visual frame packet.
-- File integrity: SHA-256 in the stream metadata, verified after reconstruction.
-- Transfer mode: RaptorQ encoding runs in independent 16 MB chunks. The encoder caches at most two packet chunks and the decoder releases each RaptorQ decoder after that chunk is recovered, preventing very large transfers from creating one enormous packet array.
-- Folder mode: files are packaged as a TAR archive generated by the encoder worker.
-- Encode threading: `encoder/fast-grid-encoder-worker.js` prepares the stream and builds visual frames. Large sources are SHA-256 hashed in 4 MiB reads and each 16 MiB RaptorQ block is read only when needed.
-- Capture threading: capture requests a maximum of 1920 x 1080 at 60 fps. When supported, `MediaStreamTrackProcessor` reads real `VideoFrame` objects directly and disables the high-resolution preview while `decoder/frame-preprocess-worker.js` performs scaling and readback through `OffscreenCanvas`. Compatibility paths restore the live preview and fall back to `requestVideoFrameCallback` plus `ImageBitmap`, then main-thread canvas capture.
-- Decode threading: frame detection and sampling run in `decoder/fast-grid-worker.js`; RaptorQ reconstruction runs in the decoder page.
-- Duplicate capture handling: once the ROI is locked, matching capture fingerprints are coalesced before worker decoding. One backup capture is retained until both grids pass CRC, then recent verified fingerprints and visual-frame keys are kept in bounded caches.
-- Packet map: green cells are source packets received directly, red cells are checksum-failed source packets that can be mapped to a packet index, and yellow cells are source packets recovered by RaptorQ.
-
-This replaces the original animated-code mode. The main `encoder/` and `decoder/` pages no longer use the old QR pipeline.
-
-## Files
-
-```text
-encoder/index.html              Fast Grid encoder
-encoder/fast-grid-encoder-worker.js  Worker-based streaming frame generator
-decoder/index.html              Fast Grid decoder UI
-decoder/frame-preprocess-worker.js  Off-main-thread capture preprocessing
-decoder/fast-grid-worker.js     Worker-based frame sampler/decoder
-vendor/raptorq/                 Vendored RaptorQ WASM package
-vendor/apriltag3/               Vendored AprilTag 3 WASM detector
-server.js                       Local static server
-```
-
-## Notes
-
-Best results come from sharing the encoder tab/window directly, keeping browser zoom at 100%, and making the grid large on screen. This is still an experimental visual channel; use it only in environments where you are authorized to transfer the data.
-
-The decoder preview draws debug boxes while capturing: yellow is the current scan window, blue is the smoothed ROI, and green is the latest detected grid box with sync-line confidence.
-
-## Decoder quality and local disk output
-
-Signal measures the fraction of readable grid slots over the last five seconds.
-Both grids counts scans where both slots decoded. Redundant counts readable slots
-that added no new packet, including repeats and already completed blocks.
-Speed and ETA use new packets only. Byte rates estimate encoded payload throughput.
-After five seconds without new packets during a transfer, the decoder shows Stalled.
-
-Browser download remains the default and supports Delta Apply. For large files,
-run Node.js locally, open the decoder on localhost and select **Stream to local Node.js**
-before starting capture. Use a recent Chromium browser. Only accept trusted sources.
-The local server stages each decoded block (up to 16 MiB) in the user's
-`FastGridDownloads` directory. It reads the blocks in order, decompresses gzip if
-needed and verifies file length and SHA-256 before publishing the file in a new
-`received-*` subdirectory. The decoder shows the final path. Allow disk space for
-both the encoded stream and the output. Disk mode requires FGS2 v4 and saves TAR
-archives without applying them.
-
-At most two decoded blocks can await disk acknowledgement. If disk writes fall
-behind, retry at a lower encoder frame rate. Stop cancels pending work. The server
-cleans up incomplete sessions after 30 minutes between writes. A server crash
-can leave hidden `.incoming-*` directories. There is no cross-restart resume.
-
-Run `npm test` with Node.js 22.6+ or 24 LTS. The HTTP tests use in-memory duplex
-streams and a temporary directory, so they do not need a listening port.
+推送到 main 或发起合并请求会在 Windows 上测试并构建。发布时更新 package.json、锁文件和 [发布说明](RELEASE.md)，推送与版本一致的 `v主版本.次版本.修订号` 标签。工作流会在 EXE 通过测试后发布 GitHub Release，附带 EXE 和 SHA-256 校验文件。

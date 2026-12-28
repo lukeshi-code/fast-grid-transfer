@@ -1,10 +1,5 @@
-This folder is for optional local helper tools.
+Optional Microsoft Sysinternals Handle integration for the Windows portable EXE.
 
-Handle integration:
+To use file lock detection, put a trusted copy of handle.exe in a tools folder next to the portable EXE or on PATH. The source checkout includes install-handle.bat as an optional download helper. Run Handle separately to review its license before use. Some scans require administrator privileges.
 
-1. Run install-handle.bat.
-2. It downloads Sysinternals Handle from Microsoft.
-3. It creates tools\handle.exe.
-4. Restart run-fast-grid.bat.
-
-Decoder can then check and close processes that lock files under the target code root.
+Save your work before closing a process. Forced termination may discard unsaved changes.

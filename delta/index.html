@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Delta Packager</title>
+  <title>制作增量包</title>
   <style>
     :root {
       --bg: #171824;
@@ -180,93 +180,93 @@
 </head>
 <body>
   <header>
-    <h1>Delta Packager</h1>
-    <a href="../">Home</a>
+    <h1>制作增量包</h1>
+    <button id="home" class="secondary" type="button">主页</button>
   </header>
   <main>
     <section>
       <form id="form">
         <label>
-          Repository path
+          工作目录 <button id="browse" type="button" class="secondary">选择目录</button>
           <input id="repo" autocomplete="off" placeholder="C:\work\project">
         </label>
         <div class="row">
           <label>
-            VCS
+            版本控制
             <select id="vcs">
-              <option value="auto">Auto detect</option>
+              <option value="auto">自动检测</option>
               <option value="git">Git</option>
               <option value="svn">SVN</option>
             </select>
           </label>
           <label>
-            Output folder
+            输出目录（新建或空目录）
             <input id="out" autocomplete="off" placeholder="transfer-delta">
           </label>
         </div>
         <div id="git-fields">
           <div class="row">
             <label>
-              Git base
+              Git 基准版本
               <input id="base" autocomplete="off" value="last-transfer">
             </label>
             <label>
-              Git head
+              Git 目标版本
               <input id="head" autocomplete="off" value="HEAD">
             </label>
           </div>
           <label class="check">
             <input id="include-working" type="checkbox">
-            Include staged and uncommitted files
+            包含暂存和未提交的文件
           </label>
         </div>
         <div id="svn-fields" class="hidden">
           <div class="row">
             <label>
-              SVN from revision
+              SVN 起始版本
               <input id="from" autocomplete="off" placeholder="1234">
             </label>
             <label>
-              SVN to revision
+              SVN 结束版本
               <input id="to" autocomplete="off" value="HEAD">
             </label>
           </div>
         </div>
         <label>
-          TAR file
+          TAR 文件路径
           <input id="tar" autocomplete="off" placeholder="transfer-delta.tar">
         </label>
         <label class="check">
           <input id="make-tar" type="checkbox" checked>
-          Create TAR archive for encoder Load File
+          打包成 TAR 文件
         </label>
         <label class="check">
           <input id="auto-encoder" type="checkbox" checked>
-          Open encoder automatically after build
+          生成后打开发送窗口
         </label>
         <div class="actions">
-          <button id="build" type="submit">Build Delta Package</button>
-          <button class="secondary" id="save-defaults" type="button">Save Defaults</button>
+          <button id="build" type="submit">生成增量包</button>
+          <button class="secondary" id="save-defaults" type="button">保存默认设置</button>
         </div>
       </form>
     </section>
 
     <section>
-      <div id="status" class="status">Ready.</div>
+      <div id="status" class="status">就绪</div>
       <div class="metrics">
-        <div class="metric"><span>Included</span><strong id="included">0</strong></div>
-        <div class="metric"><span>Deleted</span><strong id="deleted">0</strong></div>
-        <div class="metric"><span>Skipped</span><strong id="skipped">0</strong></div>
-        <div class="metric"><span>Total changed</span><strong id="changed">0</strong></div>
+        <div class="metric"><span>已包含</span><strong id="included">0</strong></div>
+        <div class="metric"><span>已删除</span><strong id="deleted">0</strong></div>
+        <div class="metric"><span>已跳过</span><strong id="skipped">0</strong></div>
+        <div class="metric"><span>变更总数</span><strong id="changed">0</strong></div>
       </div>
       <div class="paths">
-        <div><strong>Output:</strong> <span id="out-path">-</span></div>
-        <div><strong>Archive:</strong> <span id="tar-path">-</span></div>
+        <div><strong>输出目录</strong> <span id="out-path">-</span></div>
+        <div><strong>压缩包</strong> <span id="tar-path">-</span></div>
       </div>
       <div class="file-list">
         <table>
-          <thead><tr><th>Status</th><th>Path</th></tr></thead>
-          <tbody id="rows"><tr><td colspan="2">No package built yet.</td></tr></tbody>
+          <thead><tr><th>状态</th><th>路径</th></tr></thead>
+          <tbody id="rows"><tr><td colspan="2">尚未生成增量包。</td></tr></tbody>
         </table>
       </div>
       <pre id="log"></pre>
@@ -294,10 +294,19 @@
     var rowsEl = document.getElementById('rows');
 
     var saved = loadSaved();
-    fetchJson('/api/delta/defaults').then(function(defaults) {
-      repoInput.value = saved.repo || defaults.repo || '';
-      outInput.value = saved.out || defaults.out || '';
-      tarInput.value = saved.tar || defaults.tar || '';
+    document.getElementById('home').onclick = () => window.grid.open('home');
+    document.getElementById('browse').onclick = async () => {
+      const folder = await window.grid.directory('repository');
+      if (folder) {
+        repoInput.value = folder;
+        outInput.value = tarInput.value = '';
+        suggestOutputFromRepo();
+      }
+    };
+    function restoreSettings() {
+      repoInput.value = saved.repo || '';
+      outInput.value = saved.out || '';
+      tarInput.value = saved.tar || '';
       vcsInput.value = saved.vcs || 'auto';
       baseInput.value = saved.base || 'last-transfer';
       headInput.value = saved.head || 'HEAD';
@@ -307,16 +316,15 @@
       autoEncoderInput.checked = saved.autoEncoder !== false;
       includeWorkingInput.checked = !!saved.includeWorking;
       updateVcsFields();
-    }).catch(function(err) {
-      setStatus('Backend is not ready. Close the old server window, run run-fast-grid.bat from this project, then reopen this page. ' + (err.error || err.message || ''), 'err');
-    });
+    }
+    restoreSettings();
 
     vcsInput.addEventListener('change', updateVcsFields);
     repoInput.addEventListener('change', suggestOutputFromRepo);
     repoInput.addEventListener('blur', suggestOutputFromRepo);
     document.getElementById('save-defaults').addEventListener('click', function() {
       saveDefaults();
-      setStatus('Defaults saved in this browser.', 'ok');
+      setStatus('已保存默认设置。', 'ok');
     });
 
     form.addEventListener('submit', function(event) {
@@ -362,54 +370,21 @@
         includeWorking: includeWorkingInput.checked
       };
       if (isDriveRoot(body.out)) {
-        setStatus('Output folder cannot be a drive root. Use a folder such as ' + body.out.replace(/[\\\/]?$/, '\\') + 'transfer-delta', 'err');
+        setStatus('输出目录不能是磁盘根目录。建议使用 ' + body.out.replace(/[\\\/]?$/, '\\') + 'transfer-delta', 'err');
         return;
       }
-      var encoderWindow = autoEncoderInput.checked ? window.open('about:blank', 'fast-grid-encoder') : null;
+      const auto = autoEncoderInput.checked;
       buildBtn.disabled = true;
-      setStatus('Building delta package...', '');
+      setStatus('正在生成增量包…', '');
       logEl.textContent = '';
-      fetchJson('/api/delta/collect', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      }).then(function(data) {
-        if (!data.ok) throw data;
+      window.grid.collect(body, auto).then(function(data) {
         renderResult(data);
-        if (autoEncoderInput.checked && data.encoderUrl) {
-          if (encoderWindow) {
-            encoderWindow.location = data.encoderUrl;
-            setStatus('Delta package is ready. Encoder opened automatically.', 'ok');
-          } else {
-            setStatus('Delta package is ready. Popup was blocked; open encoder from the archive path below.', 'err');
-          }
-        } else {
-          if (encoderWindow) encoderWindow.close();
-          setStatus('Delta package is ready.', 'ok');
-        }
+        setStatus(auto && data.tar ? '增量包已生成，发送窗口已打开。' : '增量包已生成。', 'ok');
       }).catch(function(err) {
-        if (encoderWindow) encoderWindow.close();
-        setStatus(err.error || err.message || 'Build failed', 'err');
+        setStatus(err.error || err.message || '生成失败', 'err');
         logEl.textContent = [err.stdout, err.stderr].filter(Boolean).join('\n') || '';
       }).finally(function() {
         buildBtn.disabled = false;
-      });
-    }
-
-    function fetchJson(url, options) {
-      return fetch(url, options).then(function(res) {
-        return res.text().then(function(text) {
-          var data;
-          try {
-            data = text ? JSON.parse(text) : {};
-          } catch (err) {
-            throw {
-              error: 'Backend API is missing. You are probably connected to an old server. Close it, run run-fast-grid.bat from this project, then use the page it opens. Server said: ' + text.slice(0, 120)
-            };
-          }
-          if (!res.ok) throw data;
-          return data;
-        });
       });
     }
 
@@ -434,7 +409,7 @@
       rows = rows.concat((manifest.skipped || []).map(function(item) {
         return rowHtml(item.status || 'S', (item.path || '') + ' - ' + (item.reason || 'skipped'), 'skip');
       }));
-      rowsEl.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="2">No changed files found.</td></tr>';
+      rowsEl.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="2">未发现变更。</td></tr>';
     }
 
     function rowHtml(status, filePath, kind) {

@@ -1,97 +1,57 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fast Grid Transfer</title>
-  <style>
-    :root {
-      --bg: #171824;
-      --surface: #242638;
-      --border: #383b54;
-      --text: #edf1ff;
-      --dim: #9ca3bf;
-      --accent: #72d2ff;
-      --ok: #9ae6b4;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      display: grid;
-      place-items: center;
-      padding: 28px;
-    }
-    main { width: min(920px, 100%); }
-    h1 { font-size: clamp(2rem, 6vw, 4rem); margin: 0 0 10px; letter-spacing: 0; }
-    p { color: var(--dim); line-height: 1.55; max-width: 680px; }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin: 28px 0; }
-    a.button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      min-width: 160px;
-      padding: 13px 20px;
-      border-radius: 8px;
-      background: var(--accent);
-      color: #111;
-      text-decoration: none;
-      font-weight: 800;
-    }
-    a.button.secondary {
-      background: transparent;
-      color: var(--accent);
-      border: 1px solid var(--accent);
-    }
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 14px;
-      margin-top: 30px;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 18px;
-    }
-    .card h2 { font-size: 1rem; margin: 0 0 8px; }
-    .card p { font-size: 0.9rem; margin: 0; }
-  </style>
+<meta charset="utf-8">
+<title>Fast Grid Transfer</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c1522;color:#f1f6ff;font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}
+main{width:min(92%,850px);padding:32px 0}
+header,footer,.title{display:flex;justify-content:space-between;align-items:center}
+header{border-bottom:1px solid #26374b;padding-bottom:20px}
+.title{gap:13px;font-weight:600;font-size:20px;letter-spacing:-.5px}
+#mark{display:grid;grid-template-columns:repeat(4,7px);gap:2px}
+#mark b{height:7px;border-radius:1px}
+.offline{color:#6ee5d6;font-size:13px;display:flex;align-items:center;gap:8px}
+.offline:before{content:"";width:7px;height:7px;background:#60dec9;border-radius:50%}
+h1{font-size:30px;letter-spacing:1px;margin:32px 0 4px}
+p{color:#99adc5;margin:0}
+section{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:26px 0 16px}
+button{font:inherit;cursor:pointer;text-align:left;border:1px solid #30445c;color:inherit;background:#152337;border-radius:14px;transition:background .15s,border-color .15s;padding:24px;width:100%}
+button:hover,button:focus-visible{background:#1b3047;border-color:#60dec9;outline:none}
+svg{stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none;width:32px;height:32px}
+section strong{display:block;font-size:21px;margin:22px 0 3px}
+button span{float:right;font-size:20px;color:#8da6be}
+button small{display:block;font-size:14px;color:#acbdd2}
+#send svg,#delta svg{color:#61ded1}
+#receive svg{color:#ffc062}
+#delta{display:flex;align-items:center;gap:20px;padding:18px 24px}
+#delta strong{font-size:17px}
+#delta span{margin-left:auto}
+footer{margin-top:24px;font-size:12px;color:#8fa6bf}
+</style>
 </head>
 <body>
-  <main>
-    <h1>Fast Grid Transfer</h1>
-    <p>Open Encoder on the sending device and Decoder on the receiving device. For code changes, run the local Node.js server and open Delta Packager.</p>
-    <div class="actions">
-      <a class="button" href="encoder/">Manual Encoder</a>
-      <a class="button secondary" href="decoder/">Decoder</a>
-      <a class="button secondary" href="delta/" id="delta-link">Code Delta Transfer</a>
-    </div>
-    <div class="cards">
-      <section class="card">
-        <h2>Local server</h2>
-        <p>For delta transfers and direct disk writes, run <code>run-fast-grid.bat</code> and use the local address it displays.</p>
-      </section>
-      <section class="card">
-        <h2>Code Delta Transfer</h2>
-        <p>Pick a Git or SVN working copy, review changed files, build a TAR archive, then auto-load it in Encoder.</p>
-      </section>
-      <section class="card">
-        <h2>Manual File Transfer</h2>
-        <p>Open Encoder manually for a file or folder, then capture that tab from Decoder on the receiving side.</p>
-      </section>
-      <section class="card">
-        <h2>Verified Output</h2>
-        <p>The receiver rebuilds the stream and verifies SHA-256 before downloading the final file.</p>
-      </section>
-    </div>
-  </main>
-  <script>
-    if (location.hostname.endsWith('.github.io')) document.getElementById('delta-link').remove();
-  </script>
+<main>
+<header><div class="title"><div id="mark"></div>Fast Grid Transfer</div><div class="offline">本机运行 · 无需联网</div></header>
+<h1>通过屏幕传输文件</h1>
+<p>在发送端播放彩色网格，在接收端选择包含网格的窗口或屏幕。</p>
+<section>
+<button id="send" data-view="encoder"><span>↗</span><svg viewBox="0 0 24 24"><path d="M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5"/></svg><strong>发送文件</strong><small>选择文件或文件夹，生成双网格画面</small></button>
+<button id="receive" data-view="decoder"><span>↗</span><svg viewBox="0 0 24 24"><path d="M12 3v13m-6-6 6 6 6-6M4 16v4h16v-4"/></svg><strong>接收文件</strong><small>选择采集来源，校验并保存文件</small></button>
+</section>
+<button id="delta" data-view="delta"><svg viewBox="0 0 24 24"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 7.5v9M18 7.5C18 14 6 11 6 16"/></svg><div><strong>制作增量包</strong><small>从 Git 或 SVN 工作目录收集变更并发送</small></div><span>↗</span></button>
+<footer><div>V14　·　4 色双网格　·　RaptorQ 纠错　·　SHA-256 校验</div><div>Windows x64</div></footer>
+</main>
+<script>
+  for (const value of 'c.cwwcccccywc.cy') {
+    const cell = document.createElement('b');
+    cell.style.background = ({c:'#31d6d0', w:'#f3f8ff', y:'#ffbf52', '.':'#264364'})[value];
+    document.getElementById('mark').append(cell);
+  }
+  for (const button of document.querySelectorAll('[data-view]')) {
+    button.addEventListener('click', () => window.grid.open(button.dataset.view));
+  }
+</script>
 </body>
 </html>

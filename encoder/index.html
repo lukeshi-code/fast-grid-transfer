@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fast Grid Encoder</title>
+  <title>发送文件 · Fast Grid Transfer</title>
   <style>
     :root {
       --bg: #171824;
@@ -113,13 +113,13 @@
 </head>
 <body>
   <aside>
-    <h1>Fast Grid Encoder</h1>
-    <p>Streaming visual transfer. File chunks are read by a Web Worker and rendered frame-by-frame.</p>
+    <h1>发送文件 · Fast Grid</h1>
+    <p>选择文件或文件夹，在接收端选中本窗口后开始播放。</p>
 
-    <label>Source</label>
+    <label>发送内容</label>
     <div class="source-actions">
-      <button id="choose-file">Load File</button>
-      <button id="choose-folder" class="secondary">Load Folder</button>
+      <button id="choose-file">选择文件</button>
+      <button id="choose-folder" class="secondary">选择文件夹</button>
     </div>
     <input id="file" type="file" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
@@ -128,18 +128,18 @@
     <input id="fps" type="range" min="1" max="30" value="30">
 
     <div class="actions">
-      <button id="play" disabled>Play</button>
-      <button id="pause" class="secondary" disabled>Pause</button>
-      <button id="fullscreen" class="secondary">Fullscreen Grid</button>
+      <button id="play" disabled>播放</button>
+      <button id="pause" class="secondary" disabled>暂停</button>
+      <button id="fullscreen" class="secondary">全屏显示</button>
     </div>
 
-    <div class="metric"><strong id="file-meta">No file loaded</strong><span id="encode-meta">Choose a file to prepare stream metadata.</span></div>
-    <div class="metric"><strong id="frame-meta">Frame 0 / 0</strong><span id="rate-meta">0 KB/s raw visual payload</span></div>
-    <div class="metric"><strong id="runtime-meta">Encode 0.0 grids/s · Play 0.0 fps</strong><span id="runtime-detail">Live worker output and successful 2-grid playback advances.</span></div>
+    <div class="metric"><strong id="file-meta">尚未选择文件</strong><span id="encode-meta">支持文件、目录和增量 TAR 包。</span></div>
+    <div class="metric"><strong id="frame-meta">帧 0 / 0</strong><span id="rate-meta">当前速率 0 KB/s</span></div>
+    <div class="metric"><strong id="runtime-meta">编码 0.0 网格/秒 · 播放 0.0 fps</strong><span id="runtime-detail">实时统计编码和双网格播放速率。</span></div>
     <div class="metric"><strong id="playback-debug">RAF 0.0 fps | Render 0.00 / 0.00 ms</strong><span id="playback-debug-detail">Ready 0 grids | Worker waits 0 | Page visible</span></div>
-    <div class="metric"><strong id="canvas-meta">Canvas: auto</strong><span>Grid size is matched to the visible display area.</span></div>
+    <div class="metric"><strong id="canvas-meta">画布自动适配</strong><span>网格会自动适应窗口大小和屏幕缩放。</span></div>
     <div class="progress"><div class="fill" id="progress"></div></div>
-    <p class="hint">No full-file packaging is done in the UI thread. Large files are sliced by the worker while playback runs.</p>
+    <p class="hint">建议使用全屏模式。若接收不稳定，请降低播放帧率。</p>
   </aside>
 
   <main>
@@ -350,16 +350,16 @@
       var token = params.get('deltaToken');
       if (!token) return;
       try {
-        fileMeta.textContent = 'Loading delta archive...';
-        encodeMeta.textContent = 'Fetching archive from local Delta Packager...';
-        var response = await fetch('/api/delta/archive/' + encodeURIComponent(token));
+        fileMeta.textContent = '正在读取增量包…';
+        encodeMeta.textContent = '正在读取增量包…';
+        var response = await fetch('/archive/' + encodeURIComponent(token));
         if (!response.ok) throw new Error(await response.text());
         var blob = await response.blob();
         var name = params.get('name') || 'transfer-delta.tar';
         var file = new File([blob], name, { type: 'application/x-tar' });
         loadSource({ type: 'load', file: file });
       } catch (err) {
-        showWorkerError('Failed to load delta archive: ' + (err.message || err));
+        showWorkerError('读取增量包失败，' + (err.message || err));
       }
     }
 
@@ -379,7 +379,7 @@
       playBtn.disabled = true;
       pauseBtn.disabled = true;
       fileMeta.textContent = message.file ? message.file.name : 'Folder';
-      encodeMeta.textContent = 'Preparing stream metadata in worker...';
+      encodeMeta.textContent = '正在准备文件信息…';
       progress.style.width = '0%';
       worker.postMessage(message);
     }
@@ -413,7 +413,7 @@
       prepareStage = '';
       pendingFrames = {};
       encodeMeta.textContent = 'Worker error: ' + message;
-      frameMeta.textContent = 'Frame ' + (meta ? frameIndex + 1 : 0) + ' / ' + (meta ? meta.totalFrames : 0) + ' (error)';
+      frameMeta.textContent = '帧 ' + (meta ? frameIndex + 1 : 0) + ' / ' + (meta ? meta.totalFrames : 0) + '（错误）';
     }
 
     playBtn.addEventListener('click', startPlayback);
@@ -424,7 +424,7 @@
     });
 
     document.addEventListener('fullscreenchange', function() {
-      fullscreenBtn.textContent = document.fullscreenElement ? 'Exit Fullscreen' : 'Fullscreen Grid';
+      fullscreenBtn.textContent = document.fullscreenElement ? '退出全屏' : '全屏显示';
       setTimeout(autoSizeCanvas, 60);
     });
     document.addEventListener('visibilitychange', renderPlaybackDiagnostics);
@@ -447,14 +447,14 @@
     function startPlayback() {
       if (!meta) return;
       if (!markersReady) {
-        frameMeta.textContent = 'Waiting for 8 AprilTag markers to load';
+        frameMeta.textContent = '等待 8 个 AprilTag 标记加载';
         pendingAutoplay = true;
         return;
       }
       stopPlayback();
       prefetchFrom(frameIndex);
       if (!frameCache[frameIndex]) {
-        frameMeta.textContent = 'Frame ' + (frameIndex + 1) + ' / ' + meta.totalFrames + ' (warming up)';
+        frameMeta.textContent = '帧 ' + (frameIndex + 1) + ' / ' + meta.totalFrames + '（准备中）';
       }
       lastRafAt = 0;
       playbackAccumulator = 0;
@@ -551,7 +551,7 @@
       var total = meta ? meta.cycleSymbols : 0;
       var first = total ? (frameIndex % total) + 1 : 0;
       var last = total ? ((frameIndex + GRID_COUNT - 1) % total) + 1 : 0;
-      frameMeta.textContent = 'Symbols ' + first + '-' + last + ' / ' + total + (note ? ' (' + note + ')' : '');
+      frameMeta.textContent = '符号 ' + first + '-' + last + ' / ' + total + (note ? ' (' + note + ')' : '');
       progress.style.width = total ? ((first / total) * 100).toFixed(0) + '%' : '0%';
     }
 
@@ -613,8 +613,8 @@
     function autoSizeCanvas() {
       var dpr = window.devicePixelRatio || 1;
       var layout = fitGridPair(stage.getBoundingClientRect(), dpr, document.fullscreenElement === stage);
-      var warning = layout.cell < 2 ? ' | Low resolution: enlarge the window or use Fullscreen Grid.' : '';
-      canvasMeta.textContent = 'Display: ' + Math.round(layout.width * dpr) + ' x ' +
+      var warning = layout.cell < 2 ? ' | 分辨率较低，请增大窗口或切换全屏。' : '';
+      canvasMeta.textContent = '画面 ' + Math.round(layout.width * dpr) + ' x ' +
         Math.round(layout.height * dpr) + ' device px per grid, ' + layout.cell.toFixed(2) + ' px/cell' + warning;
       canvasMeta.style.color = warning ? 'var(--warn)' : '';
       var changed = false;
@@ -682,7 +682,7 @@
           drawFrames();
         };
         img.onerror = function() {
-          encodeMeta.textContent = 'Failed to load local AprilTag marker images. Restart server and refresh encoder.';
+          encodeMeta.textContent = '定位标记加载失败，请重新启动程序。';
         };
         img.src = '../vendor/apriltag3/tag36h11/tag36_11_' + String(id).padStart(5, '0') + '.png?v=16tag';
         markerImages[id] = img;
@@ -808,7 +808,7 @@
 
     function renderRuntimeRates() {
       var payload = meta ? meta.payloadBytes : 0;
-      runtimeMeta.textContent = 'Encode ' + actualEncodeRate.toFixed(1) + ' grids/s · Play ' + actualPlaybackRate.toFixed(1) + ' fps';
+      runtimeMeta.textContent = '编码 ' + actualEncodeRate.toFixed(1) + ' 网格/秒 · 播放 ' + actualPlaybackRate.toFixed(1) + ' fps';
       runtimeDetail.textContent = 'Worker ' + formatSize(actualEncodeRate * payload) + '/s · displayed ' + formatSize(actualPlaybackRate * GRID_COUNT * payload) + '/s · target ' + fps + ' fps';
     }
 

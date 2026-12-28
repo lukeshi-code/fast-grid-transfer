@@ -224,7 +224,9 @@ function uniqueChanges(changes) {
 function prepareOutput(repo, outDir, result) {
   const absOut = path.resolve(outDir);
   assertSafeOutputPath(repo, absOut);
-  fs.rmSync(absOut, { recursive: true, force: true });
+  if (fs.existsSync(absOut) && (fs.lstatSync(absOut).isSymbolicLink() || fs.readdirSync(absOut).length)) {
+    throw new Error('Please choose a new or empty output directory.');
+  }
   fs.mkdirSync(absOut, { recursive: true });
 
   const filesDir = path.join(absOut, 'files');
@@ -247,6 +249,7 @@ function prepareOutput(repo, outDir, result) {
       skipped.push({ ...change, reason: 'not a regular file' });
       continue;
     }
+    assertInside(fs.realpathSync(repo), fs.realpathSync(src));
     const dest = path.join(filesDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
@@ -295,17 +298,20 @@ function assertSafeOutputPath(repo, outDir) {
 
 function createTar(outDir, tarOption) {
   const tarPath = tarOption === true ? outDir.replace(/[\\/]$/, '') + '.tar' : path.resolve(String(tarOption));
-  fs.rmSync(tarPath, { force: true });
+  if (fs.existsSync(tarPath)) throw new Error('Archive already exists. Choose a new TAR name.');
+  if (!path.relative(outDir, tarPath).startsWith('..') && !path.isAbsolute(path.relative(outDir, tarPath))) throw new Error('Save TAR outside the output folder');
   run('tar', ['-cf', tarPath, '-C', outDir, '.'], process.cwd());
   return tarPath;
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
+function collect(args) {
   if (args.help) {
     usage();
     return;
   }
+  if (!args.repo || !args.out) throw new Error('Repository and output directories are required.');
+  if ([args.base,args.head,args.from,args.to].some(v => v && String(v).startsWith('-'))) throw new Error('Invalid revision');
+  if (args.tar && args.tar !== true && fs.existsSync(args.tar)) throw new Error('Archive already exists. Choose a new TAR name.');
   const repo = path.resolve(args.repo);
   const vcs = args.vcs === 'auto' ? detectVcs(repo) : args.vcs;
   if (vcs !== 'git' && vcs !== 'svn') throw new Error('--vcs must be auto, git, or svn');
@@ -314,15 +320,20 @@ function main() {
   const prepared = prepareOutput(repo, args.out, result);
   const tarPath = args.tar ? createTar(prepared.absOut, args.tar) : null;
 
-  console.log('Delta package ready: ' + prepared.absOut);
+  return { out: prepared.absOut, manifest: prepared.manifest, tar: tarPath };
+}
+
+module.exports = collect;
+
+if (require.main === module) try {
+  const prepared = collect(parseArgs(process.argv.slice(2)));
+  if (!prepared) process.exit(0);
+  const tarPath = prepared.tar;
+  console.log('Delta package ready: ' + prepared.out);
   if (tarPath) console.log('Archive: ' + tarPath);
   console.log('Included files: ' + prepared.manifest.counts.included);
   console.log('Deleted files listed: ' + prepared.manifest.counts.deleted);
   console.log('Skipped entries: ' + prepared.manifest.counts.skipped);
-}
-
-try {
-  main();
 } catch (err) {
   console.error('collect-changes failed: ' + err.message);
   process.exit(1);

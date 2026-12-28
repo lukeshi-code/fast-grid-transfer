@@ -34,17 +34,16 @@ class TransferQuality {
   }
 }
 
-// Queue at most two decoded blocks, including the upload in flight.
+// Bound IPC and disk pressure to two decoded blocks including the write in flight.
 class DiskWriter {
-  constructor(count) {
-    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  constructor(count, bridge = window.grid) {
+    this.bridge = bridge;
+    this.id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
       n => n.toString(16).padStart(2, '0')).join('');
-    this.base = '/api/receive/' + id + '/';
     this.count = count;
     this.pending = 0;
     this.written = 0;
     this.tail = Promise.resolve();
-    this.headers = { 'X-Grid-Transfer': '1' };
   }
 
   write(index, bytes) {
@@ -52,24 +51,18 @@ class DiskWriter {
     this.pending++;
     this.tail = this.tail.then(async () => {
       if (this.cancelled) return;
-      const response = await fetch(this.base + index + '/' + this.count, {
-        method: 'PUT', headers: this.headers, body: bytes, signal: AbortSignal.timeout(300000)
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || 'Disk write failed');
+      const saved = await this.bridge.write(this.id, index, this.count, bytes);
       this.pending--;
       this.written++;
-      if (this.written === this.count && !result.saved) throw new Error('Incomplete disk transfer');
-      return result.saved;
+      if (this.written === this.count && !saved) throw new Error('Incomplete disk transfer');
+      return saved;
     });
     return this.tail;
   }
 
   cancel() {
     this.cancelled = true;
-    this.tail.catch(() => {}).then(() =>
-      fetch(this.base + '0/' + this.count, { method: 'DELETE', headers: this.headers })
-    ).catch(() => {}); // The server also expires abandoned transfers.
+    return this.tail.catch(() => {}).then(() => this.bridge.cancel(this.id)).catch(console.error);
   }
 }
 

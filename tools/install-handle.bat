@@ -28,5 +28,5 @@ if exist handle64.exe (
 )
 
 echo Installed %CD%\handle.exe
-echo Restart run-fast-grid.bat after this.
+echo Keep tools next to the Fast Grid Transfer portable EXE.
 pause

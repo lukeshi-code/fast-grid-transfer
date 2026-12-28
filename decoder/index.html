@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Fast Grid Decoder</title>
+  <title>接收文件 · Fast Grid Transfer</title>
   <style>
     :root {
       --bg: #171824;
@@ -93,35 +93,50 @@
       body { grid-template-columns: 1fr; }
       aside { border-right: 0; border-bottom: 1px solid var(--border); }
     }
+    #sources { width:min(90vw,900px); background:#152337; color:#eef7ff; border:1px solid #3b556f; border-radius:15px; padding:24px; }
+    #sources::backdrop { background:#050b16c9; }
+    #choices {display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; max-height:60vh; overflow:auto;}
+    #choices button {margin:0; padding:10px; background:#0c1522; color:#edf6ff; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:2px solid transparent;}
+    #choices button:is(:focus-visible,:hover) {border-color:var(--accent)}
+    #choices img {display:block; width:100%; aspect-ratio:16/9; object-fit:contain; margin-bottom:8px;}
+    #save-path {font-size:12px;overflow-wrap:anywhere;color:var(--dim);margin:8px 0}
+    #sources h2 {margin-top:0}
+    .apply-panel summary {cursor:pointer;color:var(--accent)}
   </style>
 </head>
 <body>
   <aside>
-    <h1>Fast Grid Decoder</h1>
-    <p>Capture the <a href="../encoder/">Fast Grid Encoder</a> tab/window. Two workers decode whole frames concurrently; the next frame goes to whichever worker is idle.</p>
+    <h1>接收文件 · Fast Grid</h1>
+    <p>选择包含上下两个网格的窗口或屏幕。仅接收可信来源的文件。</p>
+    <label class="check"><input id="disk" type="checkbox" checked>分块写入磁盘（大文件推荐）</label>
+    <div id="save-path"></div>
+    <button class="secondary" id="choose-output">选择保存目录</button>
+    <dialog id="sources">
+      <h2>选择要采集的窗口或屏幕</h2>
+      <div id="choices"></div>
+      <button class="secondary" id="cancel-source">取消</button>
+    </dialog>
+    <button id="start">开始采集</button>
+    <button id="stop" class="danger" disabled>停止采集</button>
+    <button id="download" class="secondary" disabled>另存为</button>
 
-    <label class="check"><input id="disk" type="checkbox" disabled>Stream to local Node.js (save only, no Delta Apply)</label>
-    <button id="start">Start Screen Capture</button>
-    <button id="stop" class="danger" disabled>Stop</button>
-    <button id="download" class="secondary" disabled>Download File</button>
-
-    <div class="apply-panel" id="apply-panel">
-      <h2>Apply Delta Package</h2>
-      <p>After a delta TAR is decoded, choose the target code root and apply changed files.</p>
-      <label>Target root<input id="apply-target" placeholder="D:\code1"></label>
-      <label class="check"><input id="apply-deletes" type="checkbox">Apply deletions from deleted.txt</label>
-      <button id="check-locks" class="secondary">Check File Locks</button>
-      <button id="close-locks" class="danger" disabled>Close Locking Processes</button>
-      <button id="apply-delta" class="secondary" disabled>Apply Files</button>
-      <div id="apply-result" class="apply-result">Waiting for a decoded delta TAR.</div>
-    </div>
+    <details class="apply-panel" id="apply-panel">
+      <summary>应用增量包</summary>
+      <p>如需应用增量包，请在采集前取消勾选分块写入磁盘。</p>
+      <button class="secondary" id="choose-target">选择目标目录</button><label>目标代码根目录<input id="apply-target" placeholder="D:\code1"></label>
+      <label class="check"><input id="apply-deletes" type="checkbox">同时执行 deleted.txt 中的删除操作</label>
+      <button id="check-locks" class="secondary">检查文件占用</button>
+      <button id="close-locks" class="danger" disabled>关闭占用进程</button>
+      <button id="apply-delta" class="secondary" disabled>应用增量</button>
+      <div id="apply-result" class="apply-result">等待接收增量 TAR 包。</div>
+    </details>
 
     <div class="summary">
       <div class="summary-head">
-        <div><span class="summary-label">Status</span><strong id="status">Idle</strong></div>
+        <div><span class="summary-label">状态</span><strong id="status">空闲</strong></div>
         <div class="summary-percent" id="transfer-percent">0%</div>
       </div>
-      <div class="summary-detail" id="detail">Waiting for screen capture.</div>
+      <div class="summary-detail" id="detail">等待开始采集。</div>
       <div class="progress"><div class="fill" id="progress"></div></div>
       <div class="summary-detail" id="quality"></div>
       <div class="quick-grid">
@@ -134,20 +149,61 @@
       </div>
     </div>
 
-    <div class="metric"><strong id="progress-text">Packet Map</strong><span id="rate">Green = received, red = failed, yellow = recovered by RaptorQ</span></div>
+    <div class="metric"><strong id="progress-text">数据包分布</strong><span id="rate">绿色为已接收，红色为失败，黄色为纠错恢复</span></div>
     <canvas id="chunk-grid" class="packet-map"></canvas>
-    <details class="advanced"><summary>Advanced diagnostics</summary><div class="diag" id="diagnostics"><h2>Diagnostics</h2></div></details>
-    <p class="hint">Best results: choose the encoder tab/window, not the whole desktop. Keep browser zoom at 100%.</p>
+    <details class="advanced"><summary>高级诊断</summary><div class="diag" id="diagnostics"><h2>诊断</h2></div></details>
+    <p class="hint">请保持发送窗口可见，避免最小化或裁切网格。</p>
   </aside>
 
-  <main><div class="preview" id="preview"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas><div class="capture-placeholder" id="capture-placeholder"><strong>Direct track capture active</strong><span>High-resolution preview is disabled to maximize capture throughput.</span></div></div></main>
+  <main><div class="preview" id="preview"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas><div class="capture-placeholder" id="capture-placeholder"><strong>正在直接采集视频流</strong><span>已关闭高清预览以提高采集速度。</span></div></div></main>
 
   <script src="../shared/protocol.js"></script>
   <script src="../shared/stream-header.js"></script>
   <script src="transfer.js"></script>
   <script>
     var disk = document.getElementById('disk');
-    var diskAvailable = false;
+    var outputBtn = document.getElementById('choose-output');
+    var pathText = document.getElementById('save-path');
+    function refreshOutput() {
+      outputBtn.disabled = disk.disabled || !disk.checked;
+      window.grid.output().then(dir => {
+        pathText.textContent = disk.checked ? dir : '在内存中验证后另存为，可应用增量包。';
+      });
+    }
+    disk.onchange = refreshOutput;
+    outputBtn.onclick = async () => {
+      try { await window.grid.directory('output'); refreshOutput(); }
+      catch (err) { pathText.textContent = err.message; }
+    };
+    document.getElementById('choose-target').onclick = async () => {
+      try {
+        const dir = await window.grid.directory('target');
+        if (dir) applyTarget.value = dir;
+      } catch (err) { setApplyResult(err.message, 'err'); }
+    };
+    const picker = document.getElementById('sources');
+    const choices = document.getElementById('choices');
+    function chooseSource(index) {
+      picker.close();
+      choices.replaceChildren();
+      window.grid.select(index);
+    }
+    picker.oncancel = event => { event.preventDefault(); chooseSource(-1); };
+    document.getElementById('cancel-source').onclick = () => chooseSource(-1);
+    window.grid.onSources(sources => {
+      choices.replaceChildren();
+      sources.forEach((source, index) => {
+        const option = document.createElement('button');
+        const preview = document.createElement('img');
+        preview.src = source.image;
+        preview.alt = '';
+        option.title = source.name;
+        option.append(preview, document.createTextNode((source.screen ? '屏幕 · ' : '') + source.name));
+        option.onclick = () => chooseSource(index);
+        choices.append(option);
+      });
+      picker.showModal();
+    });
     var writer = null;
     var savedPath = '';
     var quality = new TransferQuality();
@@ -322,12 +378,7 @@
     closeLocksBtn.addEventListener('click', closeLockingProcesses);
 
     for (var workerIndex = 0; workerIndex < WORKER_COUNT; workerIndex++) createDecodeWorker(workerIndex);
-    if (location.hostname.endsWith('.github.io')) {
-      disk.closest('label').style.display = 'none';
-      document.getElementById('apply-panel').hidden = true;
-    } else {
-      checkBackendHealth();
-    }
+    refreshOutput();
 
     function createDecodeWorker(workerIndex) {
       var worker = new Worker('fast-grid-worker.js');
@@ -407,12 +458,14 @@
     async function startCapture() {
       resetState();
       disk.disabled = true;
+      startBtn.disabled = true;
+      refreshOutput();
       try {
-        await initRaptor();
         stream = await navigator.mediaDevices.getDisplayMedia({
           video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60, max: 60 } },
           audio: false
         });
+        await initRaptor();
         var captureTrack = stream.getVideoTracks()[0];
         captureConstraintStatus = 'requested 1920x1080 @ 60 fps';
         if (captureTrack && typeof captureTrack.applyConstraints === 'function') {
@@ -445,12 +498,12 @@
         stream.getTracks().forEach(function(track) { track.addEventListener('ended', stopCapture); });
         startBtn.disabled = true;
         stopBtn.disabled = false;
-        statusEl.textContent = 'Capturing';
+        statusEl.textContent = '采集中';
         detailEl.textContent = '';
       } catch (err) {
-        disk.disabled = !diskAvailable;
-        statusEl.textContent = 'Capture failed';
-        detailEl.textContent = err.message || String(err);
+        stopCapture();
+        statusEl.textContent = err.name === 'NotAllowedError' ? '已取消采集' : '采集失败';
+        detailEl.textContent = err.name === 'NotAllowedError' ? '' : err.message || String(err);
       }
     }
 
@@ -469,7 +522,8 @@
       if (finalizing !== true) {
         if (writer) writer.cancel();
         writer = null;
-        disk.disabled = !diskAvailable;
+        disk.disabled = false;
+        refreshOutput();
       }
       captureSession++;
       if (raf != null) {
@@ -507,7 +561,7 @@
       drawOverlay();
       startBtn.disabled = false;
       stopBtn.disabled = true;
-      if (!decodedBlob) statusEl.textContent = expectedTotal ? 'Stopped' : 'Idle';
+      if (!decodedBlob) statusEl.textContent = expectedTotal ? '已停止' : '空闲';
     }
 
     function resetState() {
@@ -565,11 +619,11 @@
       lastPreprocessMaxMs = 0;
       progress.style.width = '0%';
       progressText.textContent = 'Packet Map';
-      rateEl.textContent = 'Green = received, red = failed, yellow = recovered by RaptorQ';
+      rateEl.textContent = '绿色为已接收，红色为失败，黄色为纠错恢复';
       downloadBtn.disabled = true;
       applyDeltaBtn.disabled = true;
-      applyResult.textContent = 'Waiting for a decoded delta TAR.';
-      statusEl.textContent = 'Idle';
+      applyResult.textContent = '等待接收增量 TAR 包。';
+      statusEl.textContent = '空闲';
       detailEl.textContent = '';
       schedulePacketMapDraw();
       renderDiagnostics();
@@ -1180,7 +1234,7 @@
       if (!currentTransferId) currentTransferId = frame.transferId;
       if (frame.transferId !== currentTransferId) {
         resetTransferState(frame.transferId);
-        statusEl.textContent = 'New transfer';
+        statusEl.textContent = '新传输';
         detailEl.textContent = '';
       }
 
@@ -1236,7 +1290,7 @@
         if (last) {
           stopCapture(true);
           startBtn.disabled = true;
-          statusEl.textContent = 'Verifying';
+          statusEl.textContent = '校验中';
         }
         if (writer) {
           writeBlock(writer, frame.blockIndex, bytes);
@@ -1257,12 +1311,13 @@
 
     function enableCapture() {
       startBtn.disabled = false;
-      disk.disabled = !diskAvailable;
+      disk.disabled = false;
+      refreshOutput();
     }
 
     function transferFailed(err) {
       stopCapture();
-      statusEl.textContent = 'Transfer failed';
+      statusEl.textContent = '传输失败';
       detailEl.textContent = err.message || String(err);
       renderSummary();
       renderDiagnostics();
@@ -1275,9 +1330,9 @@
         if (saved) {
           writer = null;
           savedPath = saved;
-          statusEl.textContent = 'Saved';
+          statusEl.textContent = '已保存';
           detailEl.textContent = saved;
-          applyResult.textContent = 'Use browser download mode for Delta Apply.';
+          applyResult.textContent = '如需应用增量，请取消分块写入后重新接收。';
           enableCapture();
         }
         renderSummary();
@@ -1566,7 +1621,7 @@
         ? ('Now ' + formatRate(lastPacketRate, lastVisualRate) + '\nAvg ' + formatRate(averagePacketRate, averageVisualRate))
         : '-';
       var remaining = expectedTotal ? Math.max(0, expectedTotal - receivedPackets) : 0;
-      etaText.textContent = remaining && lastPacketRate > 0 ? formatDuration(remaining / lastPacketRate) : (decodedBlob || savedPath ? 'Done' : '-');
+      etaText.textContent = remaining && lastPacketRate > 0 ? formatDuration(remaining / lastPacketRate) : (decodedBlob || savedPath ? '完成' : '-');
 
       var signalLabel = 'Waiting';
       if (scanCount) {
@@ -1680,7 +1735,7 @@
           ['SHA-256', decodedBlob || savedPath ? 'ok' : 'pending']
         ]]
       ];
-      diagnostics.innerHTML = '<h2>Diagnostics</h2>' + sections.map(function(section) {
+      diagnostics.innerHTML = '<h2>诊断</h2>' + sections.map(function(section) {
         return '<div class="section">' + escapeHtml(section[0]) + '</div>' + section[1].map(function(row) {
           return '<div class="k">' + escapeHtml(row[0]) + '</div><div class="v">' + escapeHtml(String(row[1])) + '</div>';
         }).join('');
@@ -1688,7 +1743,7 @@
     }
 
     async function finishDecode(packed) {
-      statusEl.textContent = 'Verifying';
+      statusEl.textContent = '校验中';
       detailEl.textContent = '';
       var file = await verifyBrowserFile(packed);
       decodedName = file.name;
@@ -1701,24 +1756,22 @@
         applyDeltaBtn.disabled = true;
         applyResult.textContent = 'Decoded file is ready for download.';
       }
-      statusEl.textContent = 'Complete';
+      statusEl.textContent = '已完成';
       detailEl.textContent = '';
       renderSummary();
       renderDiagnostics();
+      if (/\.tar$/i.test(decodedName)) document.getElementById('apply-panel').open = true;
       downloadBtn.click();
     }
 
     async function applyDeltaPackage() {
       if (!decodedBlob) return;
       var targetRoot = applyTarget.value.trim();
-      if (!targetRoot) { setApplyResult('Target root is required.', 'err'); return; }
+      if (!targetRoot) { setApplyResult('请选择目标目录。', 'err'); return; }
       applyDeltaBtn.disabled = true;
-      setApplyResult('Applying files...', '');
+      setApplyResult('正在应用增量…', '');
       try {
-        var url = '/api/delta/apply?targetRoot=' + encodeURIComponent(targetRoot) + '&applyDeletes=' + (applyDeletes.checked ? '1' : '0');
-        var response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-tar' }, body: decodedBlob });
-        var data = await readJsonResponse(response);
-        if (!response.ok || !data.ok) throw new Error(data.error || 'Apply failed');
+        var data = await window.grid.apply(targetRoot, applyDeletes.checked, new Uint8Array(await decodedBlob.arrayBuffer()));
         var result = data.result || {};
         var counts = result.counts || {};
         var lines = ['Applied to: ' + data.targetRoot, 'Copied: ' + (counts.copied || 0), 'Deleted: ' + (counts.deleted || 0), 'Skipped: ' + (counts.skipped || 0), 'Failed: ' + (counts.failed || 0)];
@@ -1736,16 +1789,14 @@
 
     async function checkFileLocks() {
       var targetRoot = applyTarget.value.trim();
-      if (!targetRoot) { setApplyResult('Target root is required.', 'err'); return; }
+      if (!targetRoot) { setApplyResult('请选择目标目录。', 'err'); return; }
       closeLocksBtn.disabled = true;
       checkLocksBtn.disabled = true;
-      setApplyResult('Checking file locks...', '');
+      setApplyResult('正在检查文件占用…', '');
       try {
-        var response = await fetchWithTimeout('/api/locks/check?targetRoot=' + encodeURIComponent(targetRoot), {}, 12000);
-        var data = await readJsonResponse(response);
-        if (!response.ok || !data.ok) throw new Error(data.error || 'Lock check failed');
+        var data = await window.grid.locks(targetRoot);
         lastLocks = data.locks || [];
-        if (!lastLocks.length) { setApplyResult('No locking processes found under ' + data.targetRoot, 'ok'); return; }
+        if (!lastLocks.length) { setApplyResult('未检测到文件占用，目录为 ' + data.targetRoot, 'ok'); return; }
         closeLocksBtn.disabled = false;
         var lines = ['Locking processes found: ' + lastLocks.length, ''];
         lastLocks.slice(0, 120).forEach(function(lock) { lines.push(lock.process + ' pid ' + lock.pid + ' - ' + lock.path); });
@@ -1761,16 +1812,12 @@
 
     async function closeLockingProcesses() {
       var targetRoot = applyTarget.value.trim();
-      if (!targetRoot) { setApplyResult('Target root is required.', 'err'); return; }
-      if (!lastLocks.length) { setApplyResult('No checked locking processes. Run Check File Locks first.', 'err'); return; }
+      if (!targetRoot) { setApplyResult('请选择目标目录。', 'err'); return; }
+      if (!lastLocks.length) { setApplyResult('请先检查文件占用。', 'err'); return; }
       closeLocksBtn.disabled = true;
-      setApplyResult('Closing locking processes...', '');
+      setApplyResult('正在关闭占用进程…', '');
       try {
-        var response = await fetch('/api/locks/close', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetRoot: targetRoot, locks: lastLocks })
-        });
-        var data = await readJsonResponse(response);
-        if (!response.ok || !data.ok) throw new Error(data.error || 'Close locks failed');
+        var data = await window.grid.closeLocks(targetRoot);
         var lines = ['Closed: ' + (data.closed || []).length, 'Skipped: ' + (data.skipped || []).length, 'Failed: ' + (data.failed || []).length];
         appendApplyList(lines, 'Closed processes', data.closed);
         appendApplyList(lines, 'Skipped processes', data.skipped);
@@ -1779,40 +1826,6 @@
         setApplyResult(lines.join('\n'), data.failed && data.failed.length ? 'err' : 'ok');
       } catch (err) {
         setApplyResult(err.message || String(err), 'err');
-      }
-    }
-
-    async function checkBackendHealth() {
-      try {
-        var response = await fetch('/api/health');
-        var data = await readJsonResponse(response);
-        diskAvailable = !!(response.ok && data.features && data.features.diskReceive &&
-          ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname));
-        disk.disabled = !diskAvailable || !!stream;
-        if (!response.ok || !data.features || !data.features.deltaApply) throw new Error('Delta apply API is not available.');
-      } catch (err) {
-        setApplyResult('Backend is old or not running from this project. Close the server window, run run-fast-grid.bat again, then reload this page.', 'err');
-      }
-    }
-
-    async function readJsonResponse(response) {
-      var text = await response.text();
-      try { return text ? JSON.parse(text) : {}; }
-      catch (err) { throw new Error('Backend returned non-JSON: ' + text.slice(0, 140)); }
-    }
-
-    async function fetchWithTimeout(url, options, timeoutMs) {
-      var controller = new AbortController();
-      var timer = setTimeout(function() { controller.abort(); }, timeoutMs);
-      try {
-        var nextOptions = options || {};
-        nextOptions.signal = controller.signal;
-        return await fetch(url, nextOptions);
-      } catch (err) {
-        if (err.name === 'AbortError') throw new Error('File lock check timed out. Close IDE/build tools, or try Apply Files directly.');
-        throw err;
-      } finally {
-        clearTimeout(timer);
       }
     }
 

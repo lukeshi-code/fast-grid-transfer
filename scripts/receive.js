@@ -11,13 +11,6 @@ const { createGunzip } = require('node:zlib');
 const MAX_BLOCK = 16 * 1024 * 1024;
 const IDLE_MS = 30 * 60 * 1000;
 
-function local(req) {
-  const host = req.headers.host;
-  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) &&
-    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
-    req.headers.origin === (req.socket.encrypted ? 'https://' : 'http://') + host;
-}
-
 async function publish(dir, count) {
   const first = await fsp.open(path.join(dir, '0'));
   const header = Buffer.alloc(48 + 65535);
@@ -62,63 +55,54 @@ async function publish(dir, count) {
   return path.join(dest, name);
 }
 
-function receiver(root, send) {
+// Each receiver belongs to a single decoder window. The renderer never supplies a path.
+function receiver(getRoot) {
   const sessions = new Map();
-  async function remove(id, session) {
+  async function cancel(id) {
+    const session = sessions.get(id);
+    if (!session) return;
     clearTimeout(session.timer);
-    sessions.delete(id);
-    await fsp.rm(session.dir, { recursive: true, force: true, maxRetries: 3 })
-      .catch(err => console.error('Transfer cleanup failed', err));
-  }
-  return async function receive(req, res, url) {
-    const fail = (code, error) => send(res, code, { ok: false, error });
-    if (!local(req) || req.headers['x-grid-transfer'] !== '1') return fail(403, 'Local access only');
-    const match = /^\/api\/receive\/([a-f0-9]{32})\/(\d{1,3})\/(\d{1,3})$/.exec(url);
-    if (!match) return fail(400, 'Invalid transfer URL');
-    const [, id, index, total] = match;
-    const count = Number(total);
-    const key = String(Number(index));
-    let session = sessions.get(id);
-    if (session?.busy) return fail(409, 'Transfer busy');
-    if (req.method === 'DELETE') {
-      if (session) await remove(id, session);
-      return send(res, 200, { ok: true });
+    if (session.busy) {
+      session.cancelled = true;
+      return;
     }
-    const size = Number(req.headers['content-length']);
-    if (req.method !== 'PUT' || !(size > 0 && size <= MAX_BLOCK) ||
-        count > 255 || Number(index) >= count) return fail(400, 'Invalid block');
+    sessions.delete(id);
+    if (session.dir) await fsp.rm(session.dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+  async function write(id, index, count, bytes) {
+    if (typeof id !== 'string' || !/^[a-f0-9]{32}$/.test(id) ||
+        !Number.isInteger(count) || count < 1 || count > 255 ||
+        !Number.isInteger(index) || index < 0 || index >= count ||
+        !(bytes instanceof Uint8Array) || !bytes.length || bytes.length > MAX_BLOCK) {
+      throw new Error('Invalid block');
+    }
+    let session = sessions.get(id);
     if (!session) {
-      if (sessions.size >= 4) return fail(429, 'Too many transfers');
-      session = { count, indices: new Set(), dir: path.join(root, '.incoming-' + id) };
+      if (sessions.size >= 4) throw new Error('Too many transfers');
+      session = { count, indices: new Set(), root: getRoot() };
       sessions.set(id, session);
     }
-    if (session.count !== count || session.indices.has(key)) return fail(409, 'Conflicting block');
+    if (session.busy || session.count !== count || session.indices.has(index)) throw new Error('Conflicting block');
     session.busy = true;
     clearTimeout(session.timer);
+    session.timer = null;
     try {
-      if (!session.indices.size) {
-        await fsp.mkdir(root, { recursive: true });
-        await fsp.mkdir(session.dir, { mode: 0o700 });
-        session.created = true;
+      if (!session.dir) {
+        await fsp.mkdir(session.root, { recursive: true });
+        session.dir = await fsp.mkdtemp(path.join(session.root, '.incoming-'));
       }
-      const output = fs.createWriteStream(path.join(session.dir, key), { flags: 'wx', mode: 0o600 });
-      await pipeline(req, output);
-      if (output.bytesWritten !== size) throw new Error('Incomplete block');
-      session.indices.add(key);
-      if (session.indices.size === count) {
-        const saved = await publish(session.dir, count);
-        await remove(id, session);
-        return send(res, 200, { ok: true, saved });
-      }
+      await fsp.writeFile(path.join(session.dir, String(index)), bytes, { flag: 'wx', mode: 0o600 });
+      session.indices.add(index);
+      if (session.cancelled) throw new Error('Transfer cancelled');
+      if (session.indices.size === count) return await publish(session.dir, count);
+      session.timer = setTimeout(() => cancel(id).catch(console.error), IDLE_MS);
+      session.timer.unref();
+    } finally {
       session.busy = false;
-      session.timer = setTimeout(() => remove(id, session), IDLE_MS).unref();
-      send(res, 200, { ok: true });
-    } catch (err) {
-      if (session.created) await remove(id, session);
-      else sessions.delete(id);
-      fail(err.code ? 500 : 422, err.message);
+      if (!session.timer || session.cancelled || session.indices.size === count) await cancel(id);
     }
-  };
+  }
+  return { write, cancel, close: () => Promise.all([...sessions.keys()].map(cancel)) };
 }
 
 module.exports = receiver;

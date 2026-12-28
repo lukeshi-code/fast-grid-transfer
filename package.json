@@ -1,15 +1,44 @@
 {
   "name": "fast-grid-transfer",
-  "version": "1.0.0",
-  "description": "Transfer files through a high-density colored screen grid with browser screen capture decoding.",
-  "main": "server.js",
+  "version": "2.0.0",
+  "description": "Offline four-color visual file transfer for Windows x64",
+  "main": "desktop/main.js",
   "scripts": {
     "collect-changes": "node scripts/collect-changes.js",
-    "test": "node --test test/test.js test/receive.test.js",
-    "start": "node server.js"
+    "test": "node --test test/test.js test/receive.test.js test/desktop.test.js",
+    "start": "electron .",
+    "smoke": "node test/smoke.js",
+    "dist": "node node_modules/electron/install.js && electron-builder --win portable --x64 --publish never --config.electronDist=node_modules/electron/dist",
+    "smoke:portable": "node test/smoke.js --portable"
   },
-  "keywords": ["file-transfer", "air-gapped", "screen-capture", "visual-grid"],
+  "keywords": [
+    "file-transfer",
+    "air-gapped",
+    "screen-capture",
+    "visual-grid"
+  ],
   "author": "SDCVO",
   "license": "MIT",
-  "type": "commonjs"
+  "type": "commonjs",
+  "build": {
+    "appId": "io.github.lukeshi-code.fastgridtransfer",
+    "productName": "Fast Grid Transfer",
+    "artifactName": "FastGridTransfer-${version}-win-x64.exe",
+    "files": [
+      "desktop/**", "encoder/**", "decoder/**", "shared/**", "delta/**",
+      "scripts/**", "vendor/**", "index.html", "LICENSE", "README.md"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "electronLanguages": ["en-US", "zh-CN"],
+    "win": {
+      "target": [{"target":"portable","arch":["x64"]}],
+      "icon": "desktop/grid.ico"
+    },
+    "portable": { "requestExecutionLevel": "user" }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
 }

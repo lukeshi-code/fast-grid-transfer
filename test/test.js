@@ -210,7 +210,7 @@ test('protocol geometry and synchronized frame rates stay aligned', function() {
   assert.match(encoder, /countReadyGrids\(\)/);
   assert.match(encoder, /encodedGridCount\+\+/);
   assert.match(encoder, /playbackFrameCount\+\+/);
-  assert.match(encoder, /Encode ['"]?\s*\+/);
+  assert.match(encoder, /runtimeMeta\.textContent\s*=.*actualEncodeRate\.toFixed\(1\).*actualPlaybackRate\.toFixed\(1\)/);
   assert.doesNotMatch(decoder, /\['Capture cap'/);
   assert.match(decoder, /CAPTURE_FPS_LIMIT\s*=\s*60/);
   assert.match(decoder, /MIN_SCAN_WIDTH\s*=\s*1280/);
@@ -227,7 +227,7 @@ test('protocol geometry and synchronized frame rates stay aligned', function() {
   assert.match(decoder, /height:\s*\{\s*ideal:\s*1080,\s*max:\s*1080\s*\}/);
   assert.match(decoder, /applyConstraints\(\{\s*frameRate:\s*\{\s*ideal:\s*60,\s*max:\s*60\s*\}\s*\}\)/);
   assert.match(decoder, /setDirectTrackPreview\(true\)/);
-  assert.match(decoder, /High-resolution preview is disabled/);
+  assert.match(decoder, /id="capture-placeholder".*已关闭高清预览/);
   assert.match(decoder, /\['Video delivery fps',\s*lastDeliveredFps\]/);
   assert.match(decoder, /\['Capture ready fps',\s*lastCaptureFps\]/);
   assert.match(read('decoder/frame-preprocess-worker.js'), /new OffscreenCanvas\(width,\s*height\)/);
