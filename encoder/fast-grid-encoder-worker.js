@@ -28,10 +28,7 @@ var sourceKind = 'file';
 var streamFlags = 0;
 var compressionKind = 'none';
 var compressedSize = 0;
-var colorBits = 2;
-var frameBytes = getFrameBytes(colorBits);
-var payloadBytes = frameBytes - HEADER_BYTES;
-var rqMtu = payloadBytes - 4;
+var rqMtu = P.payloadBytes - 4;
 var payloadSegments = [];
 var streamHeader = null;
 var streamBytes = null;
@@ -54,22 +51,13 @@ self.onmessage = function(event) {
   var msg = event.data;
   if (!msg) return;
   if (msg.type === 'load' && msg.file) {
-    setColorBits(msg.colorBits);
     loadFile(msg.file).catch(postWorkerError);
   } else if (msg.type === 'load' && msg.files) {
-    setColorBits(msg.colorBits);
     loadFolder(msg.files).catch(postWorkerError);
   } else if (msg.type === 'frame') {
     buildFrame(msg.symbolIndex == null ? msg.index : msg.symbolIndex).catch(postWorkerError);
   }
 };
-
-function setColorBits(bits) {
-  colorBits = bits === 3 || bits === 8 ? 3 : 2;
-  frameBytes = getFrameBytes(colorBits);
-  payloadBytes = frameBytes - HEADER_BYTES;
-  rqMtu = payloadBytes - 4;
-}
 
 async function initRaptor() {
   if (!raptorReady) {
@@ -165,12 +153,12 @@ async function prepareStream(name, size, prepareStartedAt) {
       streamLength: streamLength,
       totalFrames: totalSourceSymbols,
       cycleSymbols: cycleSymbols,
-      payloadBytes: payloadBytes,
+      payloadBytes: P.payloadBytes,
       raptorPacketBytes: rqMtu + 4,
       headerBytes: HEADER_BYTES,
       dataCols: DATA_COLS,
       dataRows: DATA_ROWS,
-      colorBits: colorBits,
+      colorBits: P.colorBits,
       raptorq: true,
       repairPacketsPerBlock: repairPacketsPerBlock,
       raptorBlocks: raptorBlocks.length,
@@ -332,12 +320,12 @@ async function buildFrame(symbolIndex) {
   }
   var packet = blockPackets[packetIndex];
   if (!packet) throw new Error('RaptorQ chunk ' + (block.index + 1) + ' packet ' + packetIndex + ' is unavailable');
-  if (packet.length > payloadBytes) throw new Error('RaptorQ packet exceeds visual payload');
+  if (packet.length > P.payloadBytes) throw new Error('RaptorQ packet exceeds visual payload');
 
-  var frame = new Uint8Array(frameBytes);
+  var frame = new Uint8Array(P.frameBytes);
   frame[0] = 70; frame[1] = 71; frame[2] = 70; frame[3] = 50;
   frame[4] = PROTOCOL_VERSION;
-  frame[5] = colorBits;
+  frame[5] = P.colorBits;
   frame[6] = block.index;
   frame[7] = raptorBlocks.length;
   writeU32(frame, 8, symbolIndex >>> 0);
@@ -345,7 +333,7 @@ async function buildFrame(symbolIndex) {
   writeU32(frame, 16, block.length >>> 0);
   writeU16(frame, 20, packet.length);
   writeU32(frame, 22, 0);
-  writeU16(frame, 26, payloadBytes);
+  writeU16(frame, 26, P.payloadBytes);
   writeU16(frame, 28, rqMtu);
   writeU16(frame, 30, block.repairPackets);
   writeU32(frame, 32, totalSourceSymbols >>> 0);
@@ -383,10 +371,6 @@ function buildPacketSchedule(sourceCount, totalCount) {
   }
   while (nextRepair < totalCount) schedule.push(nextRepair++);
   return schedule;
-}
-
-function getFrameBytes(bits) {
-  return DATA_COLS * DATA_ROWS * bits / 8;
 }
 
 function postWorkerError(err) {

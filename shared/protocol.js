@@ -19,13 +19,14 @@
     dataPhysicalRows: Object.freeze(dataPhysicalRows),
     calibrationRows: Object.freeze(calibrationRows),
     syncRows: Object.freeze(syncRows),
+    colorBits: 2,
     headerBytes: 56,
     protocolVersion: 14,
     expectedGrids: 2,
     tagBases: [0, 4],
     cacheMaxAge: 8
   };
-  protocol.frameBytes2 = protocol.dataCols * protocol.dataRows * 2 / 8;
-  protocol.frameBytes3 = protocol.dataCols * protocol.dataRows * 3 / 8;
+  protocol.frameBytes = protocol.dataCols * protocol.dataRows * protocol.colorBits / 8;
+  protocol.payloadBytes = protocol.frameBytes - protocol.headerBytes;
   root.FastGridProtocol = Object.freeze(protocol);
 })(typeof self !== 'undefined' ? self : globalThis);

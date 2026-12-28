@@ -11,8 +11,6 @@ var DATA_PHYSICAL_ROWS = P.dataPhysicalRows;
 var CALIBRATION_ROWS = P.calibrationRows;
 var DATA_CELLS = DATA_COLS * DATA_ROWS;
 var HEADER_BYTES = P.headerBytes;
-var FRAME_BYTES_2 = P.frameBytes2;
-var FRAME_BYTES_3 = P.frameBytes3;
 var PROTOCOL_VERSION = P.protocolVersion;
 var TAG_BASES = P.tagBases.slice();
 var CACHE_MAX_AGE = P.cacheMaxAge;
@@ -29,11 +27,7 @@ var PALETTE = [
   [8, 9, 13],
   [248, 251, 255],
   [0, 215, 255],
-  [255, 190, 46],
-  [255, 159, 10],
-  [199, 244, 100],
-  [156, 163, 175],
-  [51, 65, 85]
+  [255, 190, 46]
 ];
 
 var detector = null;
@@ -47,13 +41,8 @@ var workerFrameSeq = 0;
 var grayScratch = null;
 var grayScratchWidth = 0;
 var grayScratchHeight = 0;
-var sampleKeyScratch = new Uint16Array(DATA_CELLS);
-var frame2Scratch = new Uint8Array(FRAME_BYTES_2);
-var frame3Scratch = new Uint8Array(FRAME_BYTES_3);
-var lutCache = {
-  4: { key: '', lut: null },
-  8: { key: '', lut: null }
-};
+var frameScratch = new Uint8Array(P.frameBytes);
+var lutCache = { key: '', lut: null };
 
 self.onmessage = async function(event) {
   var msg = event.data;
@@ -71,10 +60,8 @@ self.onmessage = async function(event) {
       apriltagIds: '',
       missingMarkers: '',
       markerGroups: 0,
-      parse2: '',
-      parse3: '',
-      cache: '',
-      fastPath: ''
+      parse: '',
+      cache: ''
     };
     var t0 = performance.now();
     var decoded = await decodeImage(msg.image, msg.relocate === true);
@@ -163,55 +150,36 @@ function decodeGridFromHomography(image, homography, slot, marks, fromCache, cac
   }
 
   if (lastDebug) lastDebug.stage = 'palette';
-  var palette = calibratePalette(data, w, h, homography);
+  // Keep calibration and data samples inside the same cell on compact grids.
+  var pitch = Math.min(dataBox.width / DATA_COLS, dataBox.height / TOTAL_ROWS);
+  var sampleRadius = Math.floor(pitch * 0.22);
+  var palette = calibratePalette(data, w, h, homography, Math.min(1, sampleRadius));
   if (lastDebug) {
     lastDebug.palette = palette.map(function(rgb) {
       return rgb.map(function(v) { return Math.round(v); }).join(',');
     }).join(' | ');
   }
 
-  var sampleRadius = Math.max(1, Math.max(dataBox.width / DATA_COLS, dataBox.height / TOTAL_ROWS) * 0.22);
   if (lastDebug) lastDebug.stage = 'sample';
-  if (!sampleCellsToKeys(data, w, h, sampleMap, sampleRadius)) {
+  if (!sampleFrame(data, w, h, sampleMap, sampleRadius, getPaletteLut(palette))) {
     if (fromCache) delete homographyCache[slot];
     return miss('bounds');
   }
 
-  var preferredBits = cacheEntry && cacheEntry.modeBits;
-  var decoded = null;
-  if (preferredBits === 2 || preferredBits === 3) {
-    if (lastDebug) lastDebug.fastPath = preferredBits + '-bit';
-    decoded = decodeSampleKeys(palette, preferredBits, homography);
-    if (decoded) {
-      saveCache(slot, homography, sampleMap, preferredBits);
-      return decoded;
-    }
-    if (lastDebug) lastDebug.fastPath += ' fallback';
-    decoded = decodeSampleKeys(palette, preferredBits === 2 ? 3 : 2, homography);
-    if (decoded) {
-      saveCache(slot, homography, sampleMap, decoded.colorBits);
-      return decoded;
-    }
-  } else {
-    decoded = decodeSampleKeys(palette, 2, homography);
-    if (!decoded) decoded = decodeSampleKeys(palette, 3, homography);
-    if (decoded) {
-      saveCache(slot, homography, sampleMap, decoded.colorBits);
-      return decoded;
-    }
+  if (lastDebug) lastDebug.stage = 'parse';
+  var parsed = parseFrame(frameScratch, homography);
+  if (lastDebug) lastDebug.parse = parsed.reason;
+  if (!parsed.frame) {
+    if (fromCache) delete homographyCache[slot];
+    return null;
   }
 
-  if (fromCache) delete homographyCache[slot];
-  return null;
-}
-
-function saveCache(slot, homography, sampleMap, modeBits) {
   homographyCache[slot] = {
     homography: homography.slice(),
     sampleMap: sampleMap,
-    frameSeq: workerFrameSeq,
-    modeBits: modeBits
+    frameSeq: workerFrameSeq
   };
+  return parsed.frame;
 }
 
 function buildSampleMap(h) {
@@ -229,7 +197,8 @@ function buildSampleMap(h) {
   return xy;
 }
 
-function sampleCellsToKeys(data, w, h, sampleMap, radius) {
+function sampleFrame(data, w, h, sampleMap, radius, lut) {
+  frameScratch.fill(0);
   for (var i = 0; i < DATA_CELLS; i++) {
     var x = sampleMap[i * 2];
     var y = sampleMap[i * 2 + 1];
@@ -238,40 +207,18 @@ function sampleCellsToKeys(data, w, h, sampleMap, radius) {
     var r = Math.max(0, Math.min(31, rgb[0] >> 3));
     var g = Math.max(0, Math.min(31, rgb[1] >> 3));
     var b = Math.max(0, Math.min(31, rgb[2] >> 3));
-    sampleKeyScratch[i] = (r << 10) | (g << 5) | b;
+    var color = lut[(r << 10) | (g << 5) | b];
+    frameScratch[i >> 2] |= color << ((i & 3) * 2);
   }
   return true;
 }
 
-function decodeSampleKeys(palette, bits, homography) {
-  var frame = bits === 3 ? frame3Scratch : frame2Scratch;
-  frame.fill(0);
-  var count = bits === 3 ? 8 : 4;
-  var lut = getPaletteLut(palette, count);
-  for (var i = 0; i < DATA_CELLS; i++) setBits(frame, i, lut[sampleKeyScratch[i]], bits);
-
-  if (lastDebug) lastDebug.stage = 'parse';
-  var parsed = parseFrame(frame, bits, homography);
-  if (lastDebug) {
-    if (bits === 2) lastDebug.parse2 = parsed.reason;
-    else lastDebug.parse3 = parsed.reason;
+function getPaletteLut(palette) {
+  var key = palette.join(',');
+  if (lutCache.key !== key) {
+    lutCache = { key: key, lut: createPaletteLut(palette) };
   }
-  return parsed.frame;
-}
-
-function paletteExactKey(palette, count) {
-  var out = [];
-  for (var i = 0; i < count; i++) out.push(palette[i][0], palette[i][1], palette[i][2]);
-  return out.join(',');
-}
-
-function getPaletteLut(palette, count) {
-  var key = paletteExactKey(palette, count);
-  var entry = lutCache[count];
-  if (entry.lut && entry.key === key) return entry.lut;
-  entry.key = key;
-  entry.lut = createPaletteLut(palette, count);
-  return entry.lut;
+  return lutCache.lut;
 }
 
 async function findAprilTagMarkerGroups(image) {
@@ -468,15 +415,17 @@ function projectedBox(h, x, y, width, height, confidence) {
   return { x: minX, y: minY, width: maxX - minX, height: maxY - minY, confidence: confidence };
 }
 
-function calibratePalette(data, w, h, homography) {
+function calibratePalette(data, w, h, homography, radius) {
   var sums = PALETTE.map(function() { return [0, 0, 0, 0]; });
   var rows = CALIBRATION_ROWS.map(function(row) { return row + 0.5; });
   for (var r = 0; r < rows.length; r++) {
     for (var i = 0; i < DATA_COLS; i++) {
+      // Only the first four cells of each group are shared by all V14 senders.
       var colorIndex = i % 8;
+      if (colorIndex >= PALETTE.length) continue;
       var p = project(homography, DATA_OFFSET_X + i + 0.5, rows[r]);
       if (!p) continue;
-      var rgb = sampleRgb(data, w, h, p.x, p.y, 1.2);
+      var rgb = sampleRgb(data, w, h, p.x, p.y, radius);
       sums[colorIndex][0] += rgb[0];
       sums[colorIndex][1] += rgb[1];
       sums[colorIndex][2] += rgb[2];
@@ -489,9 +438,10 @@ function calibratePalette(data, w, h, homography) {
   });
 }
 
-function parseFrame(frame, bits, homography) {
+function parseFrame(frame, homography) {
+  if (frame.length !== P.frameBytes) return { frame: null, reason: 'frame length' };
   if (frame[0] !== 70 || frame[1] !== 71 || frame[2] !== 70 || frame[3] !== 50) return { frame: null, reason: 'magic' };
-  if (frame[4] !== PROTOCOL_VERSION || frame[5] !== bits) return { frame: null, reason: 'version ' + frame[4] + '/' + frame[5] };
+  if (frame[4] !== PROTOCOL_VERSION || frame[5] !== P.colorBits) return { frame: null, reason: 'version ' + frame[4] + '/' + frame[5] };
 
   var blockIndex = frame[6];
   var blockCount = frame[7];
@@ -510,10 +460,9 @@ function parseFrame(frame, bits, homography) {
   var sourceOffset = readU32(frame, 44);
   var transferIdLo = readU32(frame, 48);
   var transferIdHi = readU32(frame, 52);
-  var expectedPayload = (bits === 3 ? FRAME_BYTES_3 : FRAME_BYTES_2) - HEADER_BYTES;
+  var expectedPayload = P.payloadBytes;
 
   if (lastDebug) {
-    lastDebug.parsedBits = bits;
     lastDebug.parsedSourceSymbols = sourceSymbols;
     lastDebug.parsedTotalSourceSymbols = totalSourceSymbols;
     lastDebug.parsedSourceOffset = sourceOffset;
@@ -553,9 +502,8 @@ function parseFrame(frame, bits, homography) {
       payloadBytes: payloadBytes,
       mtu: mtu,
       repairPacketsPerBlock: repairPacketsPerBlock,
-      cycleSymbols: totalSourceSymbols,
       packetIndex: packetIndex,
-      colorBits: bits,
+      colorBits: P.colorBits,
       gridSlot: lastDebug ? lastDebug.gridSlot : 0,
       transferId: formatTransferId(transferIdHi, transferIdLo),
       bbox: gridBox,
@@ -566,14 +514,18 @@ function parseFrame(frame, bits, homography) {
   };
 }
 
-function sampleRgb(data, w, h, x, y, radius) {
-  var r = Math.max(1, Math.floor(radius || 1));
+function sampleRgb(data, w, h, x, y, r) {
   var sumR = 0;
   var sumG = 0;
   var sumB = 0;
   var count = 0;
-  var cx = Math.round(x);
-  var cy = Math.round(y);
+  var cx = Math.floor(x);
+  var cy = Math.floor(y);
+  if (r === 0) {
+    if (cx < 0 || cx >= w || cy < 0 || cy >= h) return [0, 0, 0];
+    var offset = (cy * w + cx) * 4;
+    return [data[offset], data[offset + 1], data[offset + 2]];
+  }
   for (var yy = cy - r; yy <= cy + r; yy++) {
     if (yy < 0 || yy >= h) continue;
     for (var xx = cx - r; xx <= cx + r; xx++) {
@@ -589,10 +541,10 @@ function sampleRgb(data, w, h, x, y, radius) {
   return [sumR / count, sumG / count, sumB / count];
 }
 
-function nearestPalette(rgb, palette, count) {
+function nearestPalette(rgb, palette) {
   var best = 0;
   var bestDist = Infinity;
-  for (var i = 0; i < count; i++) {
+  for (var i = 0; i < palette.length; i++) {
     var dr = rgb[0] - palette[i][0];
     var dg = rgb[1] - palette[i][1];
     var db = rgb[2] - palette[i][2];
@@ -605,26 +557,16 @@ function nearestPalette(rgb, palette, count) {
   return best;
 }
 
-function createPaletteLut(palette, count) {
+function createPaletteLut(palette) {
   var lut = new Uint8Array(32 * 32 * 32);
   for (var r = 0; r < 32; r++) {
     for (var g = 0; g < 32; g++) {
       for (var b = 0; b < 32; b++) {
-        lut[(r << 10) | (g << 5) | b] = nearestPalette([r * 8 + 4, g * 8 + 4, b * 8 + 4], palette, count);
+        lut[(r << 10) | (g << 5) | b] = nearestPalette([r * 8 + 4, g * 8 + 4, b * 8 + 4], palette);
       }
     }
   }
   return lut;
-}
-
-function setBits(bytes, index, value, bits) {
-  var bit = index * bits;
-  var byteIndex = bit >> 3;
-  var shift = bit & 7;
-  bytes[byteIndex] |= (value & ((1 << bits) - 1)) << shift;
-  if (shift + bits > 8 && byteIndex + 1 < bytes.length) {
-    bytes[byteIndex + 1] |= (value & ((1 << bits) - 1)) >> (8 - shift);
-  }
 }
 
 function solveHomography(src, dst) {

@@ -2,6 +2,8 @@
 
 Experimental browser-based file transfer through a high-density colored screen grid.
 
+The [GitHub Pages version](https://lukeshi-code.github.io/fast-grid-transfer/) supports visual encoding and browser downloads. Delta transfers and streaming directly to disk require the local Node.js server.
+
 The encoder renders binary frames as two parallel 360 x 112 visual grids with 324 x 108 segmented data rows, four AprilTag 3 tag36h11 fiducial markers per grid, per-frame color calibration bars, and sync lines. The segmented layout uses rows between the corner markers without changing grid dimensions or pixels per cell. A Web Worker packages the selected file or folder stream, gzip-compresses it when useful, and encodes independent 16 MB RFC6330 RaptorQ chunks. The decoder captures the encoder tab/window, detects the AprilTags through a vendored WASM detector, samples each data grid through a homography, restores the RaptorQ chunks, verifies SHA-256, and downloads the file.
 
 ## Use
@@ -113,7 +115,8 @@ The target machine still needs Node.js installed.
 - Transport: browser screen capture of a colored pixel grid.
 - Visual grid: 360 x 112 cells.
 - Data region: 324 x 108 segmented cells; calibration and sync rows remain reserved.
-- Encoding: default 4 colors, 2 bits per data cell, 8748 raw bytes and 8692 payload bytes per visual frame/grid. High-speed mode uses 8 colors, 3 bits per data cell, 13122 raw bytes and 13066 payload bytes per grid.
+- Encoding uses four colors and 2 bits per data cell. Each V14 grid carries 8748 bytes, including a 56-byte frame header and an 8692-byte RaptorQ packet (8688 bytes of symbol data). The decoder accepts only frames with the 2-bit format.
+- The encoder fits both grids as a pair and aligns cells to whole device pixels when possible. If the low-resolution warning appears, enlarge the window or switch to Fullscreen Grid. Below one device pixel per cell, some data cells cannot be displayed.
 - Parallelism: the encoder displays two independent grids per playback tick; the decoder can accept both packets from one captured screen frame.
 - Frame payload: raw frame bytes minus a 56-byte binary visual-frame header.
 - FEC: RFC6330 RaptorQ via the vendored Apache-2.0 `raptorq` WASM package.
@@ -121,7 +124,7 @@ The target machine still needs Node.js installed.
 - Completion: the decoder finishes as soon as the RaptorQ decoder reconstructs the full stream; it does not wait for every original source packet number.
 - Compression: for sources up to 32 MiB, the encoder tries browser `CompressionStream('gzip')` and transmits gzip bytes only when they are smaller than the original stream; the decoder restores with `DecompressionStream`. Larger sources use a bounded-memory raw stream so loading does not require full-file copies.
 - Visual positioning: four AprilTag 3 tag36h11 markers are detected by vendored `apriltag-js-standalone` WASM assets; marker centers define a homography for perspective-correct sampling.
-- Color calibration: each frame includes repeated 8-color calibration bars above and below the data region.
+- The calibration rows repeat the four data colors. The decoder samples positions shared with earlier V14 four-color senders.
 - Frame integrity: CRC32C checksum per visual frame packet.
 - File integrity: SHA-256 in the stream metadata, verified after reconstruction.
 - Transfer mode: RaptorQ encoding runs in independent 16 MB chunks. The encoder caches at most two packet chunks and the decoder releases each RaptorQ decoder after that chunk is recovered, preventing very large transfers from creating one enormous packet array.

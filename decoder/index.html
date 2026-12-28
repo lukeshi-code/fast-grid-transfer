@@ -142,6 +142,7 @@
 
   <main><div class="preview" id="preview"><video id="video" autoplay playsinline muted></video><canvas id="overlay"></canvas><div class="capture-placeholder" id="capture-placeholder"><strong>Direct track capture active</strong><span>High-resolution preview is disabled to maximize capture throughput.</span></div></div></main>
 
+  <script src="../shared/protocol.js"></script>
   <script src="../shared/stream-header.js"></script>
   <script src="transfer.js"></script>
   <script>
@@ -186,7 +187,7 @@
 
     var WORKER_COUNT = 2;
     var RELOCATE_EVERY = 8;
-    var EXPECTED_GRIDS = 2;
+    var EXPECTED_GRIDS = FastGridProtocol.expectedGrids;
     var MAX_QUEUED_SCANS = 10;
     var MAX_BITMAP_REQUESTS = 2;
     var CAPTURE_FPS_LIMIT = 60;
@@ -222,7 +223,7 @@
     var decodedBlob = null;
     var decodedName = 'file.bin';
 
-    var PAYLOAD_BYTES = 8692;
+    var PAYLOAD_BYTES = FastGridProtocol.payloadBytes;
     var scanCount = 0;
     var deliveredFrames = 0;
     var capturedFrames = 0;
@@ -321,7 +322,12 @@
     closeLocksBtn.addEventListener('click', closeLockingProcesses);
 
     for (var workerIndex = 0; workerIndex < WORKER_COUNT; workerIndex++) createDecodeWorker(workerIndex);
-    checkBackendHealth();
+    if (location.hostname.endsWith('.github.io')) {
+      disk.closest('label').style.display = 'none';
+      document.getElementById('apply-panel').hidden = true;
+    } else {
+      checkBackendHealth();
+    }
 
     function createDecodeWorker(workerIndex) {
       var worker = new Worker('fast-grid-worker.js');
@@ -1114,8 +1120,11 @@
       // A compact encoder window can have only one or two physical pixels per
       // visual cell.  Pixel-perfect upscaling makes the AprilTags large enough
       // for the detector without asking the sender to resize its window.
-      var desiredScale = source.sw < MIN_SCAN_WIDTH ? MIN_SCAN_WIDTH / source.sw : 1;
-      var scale = Math.min(maxScale, desiredScale);
+      // Fractional enlargement repeats some columns but not others, which
+      // breaks the sampling lattice for one-pixel cells. Prefer native size
+      // when the next integer zoom would exceed the capture budget.
+      var desiredScale = Math.max(1, Math.ceil(MIN_SCAN_WIDTH / source.sw));
+      var scale = maxScale < 1 ? maxScale : Math.min(Math.floor(maxScale), desiredScale);
       return {
         scale: scale,
         width: Math.max(1, Math.round(source.sw * scale)),
@@ -1183,7 +1192,6 @@
       rememberBounded(recentVisualFrames, visualKey, RECENT_VISUAL_LIMIT);
       lastAcceptedFrame = frame;
       acceptedCount++;
-      PAYLOAD_BYTES = frame.payloadBytes || PAYLOAD_BYTES;
       acceptRaptorFrame(frame, new Uint8Array(frame.packet));
       return true;
     }
@@ -1320,9 +1328,7 @@
     }
 
     function markFailedFrameFromDebug(debug) {
-      if (!debug) return;
-      var reason = [debug.parse2, debug.parse3].filter(Boolean).find(function(value) { return value.indexOf('checksum') === 0; }) || '';
-      if (reason.indexOf('checksum') !== 0) return;
+      if (!debug || !debug.parse || debug.parse.indexOf('checksum') !== 0) return;
       var total = Number(debug.parsedTotalSourceSymbols || 0);
       var blockSymbols = Number(debug.parsedSourceSymbols || 0);
       var packetIndex = Number(debug.parsedPacketIndex);
@@ -1627,7 +1633,6 @@
           ['Worker slot', valueOrDash(lastDebug.worker)],
           ['Worker stage', lastDebug.stage || '-'],
           ['Worker ms', valueOrDash(lastDebug.workerMs)],
-          ['Fast path', lastDebug.fastPath || '-'],
           ['Homography cache', lastDebug.cache || '-']
         ]],
         ['Grid Slots', [
@@ -1649,8 +1654,7 @@
           ['Cell px', lastDebug.cellPx || '-'],
           ['Grid bbox', lastDebug.bbox || '-'],
           ['Data bbox', lastDebug.dataBox || '-'],
-          ['4-color parse', lastDebug.parse2 || '-'],
-          ['8-color parse', lastDebug.parse3 || '-']
+          ['4-color parse', lastDebug.parse || '-']
         ]],
         ['Protocol', [
           ['Protocol', lastDebug.protocol || '-'],
@@ -1664,7 +1668,7 @@
           ['Decoded chunks', expectedChunkCount ? completedChunkCount + ' / ' + expectedChunkCount : '-'],
           ['Grid slot', frame.gridSlot != null ? frame.gridSlot : '-'],
           ['Source symbols', frame.totalSourceSymbols || expectedTotal || '-'],
-          ['Cycle symbols', frame.cycleSymbols || '-']
+          ['Current block repairs', valueOrDash(frame.repairPacketsPerBlock)]
         ]],
         ['Recovery', [
           ['RaptorQ mtu', frame.mtu || '-'],

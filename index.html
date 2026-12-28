@@ -65,16 +65,16 @@
 <body>
   <main>
     <h1>Fast Grid Transfer</h1>
-    <p>Start here for every workflow. Use Encoder and Decoder for normal file transfer, or Delta Packager for code directories; the delta workflow opens Encoder automatically after it builds the archive.</p>
+    <p>Open Encoder on the sending device and Decoder on the receiving device. For code changes, run the local Node.js server and open Delta Packager.</p>
     <div class="actions">
-      <a class="button" href="delta/">Code Delta Transfer</a>
-      <a class="button secondary" href="encoder/">Manual Encoder</a>
+      <a class="button" href="encoder/">Manual Encoder</a>
       <a class="button secondary" href="decoder/">Decoder</a>
+      <a class="button secondary" href="delta/" id="delta-link">Code Delta Transfer</a>
     </div>
     <div class="cards">
       <section class="card">
-        <h2>One Startup File</h2>
-        <p>Run `run-fast-grid.bat` once and keep that window open. All pages and local APIs come from that server.</p>
+        <h2>Local server</h2>
+        <p>For delta transfers and direct disk writes, run <code>run-fast-grid.bat</code> and use the local address it displays.</p>
       </section>
       <section class="card">
         <h2>Code Delta Transfer</h2>
@@ -90,5 +90,8 @@
       </section>
     </div>
   </main>
+  <script>
+    if (location.hostname.endsWith('.github.io')) document.getElementById('delta-link').remove();
+  </script>
 </body>
 </html>

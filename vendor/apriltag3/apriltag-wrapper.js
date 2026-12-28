@@ -46,6 +46,13 @@
   };
 
   FastGridAprilTag3.prototype.detect = function(grayscaleImg, imgWidth, imgHeight) {
+    // Small captures can contain tags only 18 pixels across. A second
+    // downsample in the detector makes detection depend on pixel alignment.
+    var decimate = imgWidth <= 1280 || imgHeight < 480 ? 1 : 2;
+    if (this._opt.quad_decimate !== decimate) {
+      this._opt.quad_decimate = decimate;
+      this._applyOptions();
+    }
     var imgBuffer = this._set_img_buffer(imgWidth, imgHeight, imgWidth);
     if (imgWidth * imgHeight < grayscaleImg.length) return [];
     this._Module.HEAPU8.set(grayscaleImg, imgBuffer);

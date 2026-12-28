@@ -18,7 +18,7 @@ function parseInlineScripts(file) {
 }
 
 test('fast grid pages parse', function() {
-  assert.equal(parseInlineScripts('index.html'), 0);
+  assert.equal(parseInlineScripts('index.html'), 1);
   assert.equal(parseInlineScripts('encoder/index.html'), 1);
   assert.equal(parseInlineScripts('decoder/index.html'), 1);
   assert.equal(parseInlineScripts('delta/index.html'), 1);
@@ -166,8 +166,10 @@ test('protocol geometry and synchronized frame rates stay aligned', function() {
   assert.equal(protocolValues.dataCols, 324);
   assert.equal(protocolValues.dataRows, 108);
   assert.equal(protocolValues.protocolVersion, 14);
-  assert.equal(protocolValues.frameBytes2 - protocolValues.headerBytes, 8692);
-  assert.equal(protocolValues.frameBytes3 - protocolValues.headerBytes, 13066);
+  assert.equal(protocolValues.colorBits, 2);
+  assert.equal(protocolValues.frameBytes, 8748);
+  assert.equal(protocolValues.payloadBytes, 8692);
+  assert.equal(protocolValues.frameBytes - protocolValues.headerBytes, protocolValues.payloadBytes);
   assert.deepEqual(Array.from(protocolValues.calibrationRows), [3, 108]);
   assert.deepEqual(Array.from(protocolValues.syncRows), [17, 94]);
   assert.equal(new Set(protocolValues.dataPhysicalRows).size, 108);
@@ -238,4 +240,124 @@ test('protocol geometry and synchronized frame rates stay aligned', function() {
   assert.match(decoder, /\['Top grid',\s*formatGridSlotStats\(0\)\]/);
   assert.match(decoder, /\['Bottom grid',\s*formatGridSlotStats\(1\)\]/);
   assert.match(decoder, /\['Weaker slot',\s*weakerGridSlot\(\)\]/);
+});
+
+test('playback cycle duration counts both grids per tick', function() {
+  const html = read('encoder/index.html');
+  const context = { meta: { payloadBytes: 8692, totalFrames: 1932, cycleSymbols: 2358, repairPacketsPerBlock: 426 },
+    fps: 30, GRID_COUNT: 2, rateMeta: {}, formatSize: String };
+  vm.runInNewContext(html.slice(html.indexOf('function updateRate('), html.indexOf('function resetRuntimeRates(')), context);
+  context.updateRate();
+  assert.match(context.rateMeta.textContent, /cycle about 39\.3s/);
+});
+
+test('grid pair stays proportional, pixel-aligned and inside the stage', function() {
+  const html = read('encoder/index.html');
+  const fit = vm.runInNewContext('(' + html.slice(html.indexOf('function fitGridPair('),
+    html.indexOf('function autoSizeCanvas(')) + ')', { TOTAL_COLS: 360, TOTAL_ROWS: 112 });
+  for (const [w,h] of [[320,480],[900,180],[720,452],[1366,768],[1920,1080],[3440,1440],[500,900]]) {
+    for (const dpr of [0.8,1,1.25,1.5,1.75,2]) {
+      for (const full of [false,true]) {
+        const rect = {left: 0.25, top: 1.5, right: w+0.25, bottom: h+1.5};
+        const g = fit(rect,dpr,full);
+        assert.ok(g.width > 0 && Math.abs(g.width/g.height - 360/112) < 1e-8);
+        assert.ok(g.left >= -1e-8 && g.top >= -1e-8 && g.step > g.height);
+        assert.ok(g.left+g.width <= w+1e-8 && g.top+g.step+g.height <= h+1e-8);
+        if (g.cell >= 1) {
+          assert.ok(Number.isInteger(g.cell));
+          for (const value of [rect.left+g.left,rect.top+g.top,g.step,g.width,g.height]) {
+            assert.ok(Math.abs(value*dpr-Math.round(value*dpr)) < 1e-8);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('compact capture enlargement preserves pixel boundaries within scan budget', function() {
+  const page = read('decoder/index.html');
+  const size = vm.runInNewContext('(' + page.slice(page.indexOf('function getScanSize('),
+    page.indexOf('function getScanSource(')) + ')', {
+    FULL_SCAN_MAX_WIDTH: 1920, ROI_SCAN_MAX_WIDTH: 1920, MAX_SCAN_PIXELS: 1920 * 1080, MIN_SCAN_WIDTH: 1280
+  });
+  for (const sw of [360, 720, 901, 950, 1024, 1100, 1152, 1200, 1250, 1280]) {
+    for (const roi of [true, false]) {
+      const scan = size({sw, sh: 620, roi});
+      assert.ok(scan.scale >= 1 && Number.isInteger(scan.scale));
+      assert.ok(scan.width <= 1920 && scan.width * scan.height <= 1920 * 1080);
+    }
+  }
+  assert.equal(size({sw:3840, sh:2160}).scale, 0.5);
+});
+
+function gridWorker(file) {
+  const worker = { importScripts() {}, Uint8Array, Uint32Array };
+  worker.self = worker;
+  vm.runInNewContext(read('shared/protocol.js') + '\n' + read(file), worker);
+  return worker;
+}
+
+test('V14 workers round-trip a four-color packet and reject other bit depths', async function() {
+  const rq = await import('../vendor/raptorq/raptorq.js');
+  rq.initSync(fs.readFileSync(path.join(root, 'vendor/raptorq/raptorq_bg.wasm')));
+  const sender = gridWorker('encoder/fast-grid-encoder-worker.js');
+  const receiver = gridWorker('decoder/fast-grid-worker.js');
+  const source = Uint8Array.from({ length: 8688 }, (_, i) => i & 255);
+  sender.RaptorEncoder = rq.Encoder;
+  sender.streamBytes = source;
+  sender.streamLength = source.length;
+  sender.buildRaptorBlocks();
+  let bytes;
+  sender.postMessage = msg => { bytes = new Uint8Array(msg.frame); };
+  await sender.buildFrame(0);
+  assert.equal(bytes.length, 8748);
+  assert.equal(bytes[5], 2);
+  const identity = [1,0,0,0,1,0,0,0,1];
+  const { frame } = receiver.parseFrame(bytes, identity);
+  assert.equal(frame.mtu, 8688);
+  const decoder = rq.Decoder.with_defaults(BigInt(frame.blockLength), frame.mtu);
+  try {
+    assert.deepEqual(decoder.add(new Uint8Array(frame.packet)), source);
+  } finally {
+    decoder.free();
+  }
+  bytes[5] = 3;
+  new DataView(bytes.buffer).setUint32(22, sender.crc32cFrame(bytes, bytes.length), true);
+  assert.equal(receiver.parseFrame(bytes, identity).frame, null);
+  assert.doesNotMatch(read('encoder/index.html'), /id="color-mode"/);
+});
+
+test('compact four-color grids decode at native and enlarged sizes with either V14 calibration strip', function() {
+  const worker = gridWorker('decoder/fast-grid-worker.js');
+  const p = worker.FastGridProtocol;
+  const frame = Buffer.alloc(p.frameBytes);
+  frame.set([70,71,70,50,14,2,0,1]);
+  for (const [pos,value] of [[12,1],[16,8688],[20,8692],[26,8692],[28,8688],[32,1],[36,324],[38,108]]) {
+    frame.writeUInt16LE(value,pos);
+  }
+  for (let i = p.headerBytes; i < frame.length; i++) frame[i] = (i * 153 + (i >> 3)) & 255;
+  frame.writeUInt32LE(worker.crc32cFrame(frame, frame.length), 22);
+  const colors = [[8,9,13], [248,251,255], [0,215,255], [255,190,46]];
+  const legacy = colors.concat([[255,159,10], [199,244,100], [156,163,175], [51,65,85]]);
+  for (const cell of [1,2,3,4,5]) {
+    const width = p.totalCols * cell, height = p.totalRows * cell;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const h = [cell,0,0,0,cell,0,0,0,1];
+    for (const strip of [colors, legacy]) {
+      for (let row = 0; row < p.totalRows; row++) {
+        const index = p.dataPhysicalRows.indexOf(row);
+        if (index < 0 && !p.calibrationRows.includes(row)) continue;
+        for (let col = 0; col < p.dataCols; col++) {
+          const i = index * p.dataCols + col;
+          const rgb = index < 0 ? strip[col % strip.length] : colors[(frame[i >> 2] >> (2 * (i & 3))) & 3];
+          for (let y = 0; y < cell; y++) for (let x = 0; x < cell; x++) {
+            data.set(rgb, 4 * ((row * cell + y) * width + (p.dataOffsetX + col) * cell + x));
+          }
+        }
+      }
+      const decoded = worker.decodeGridFromHomography({width,height,data}, h, 0, null, false, null);
+      assert.ok(decoded, cell + ' px/cell');
+      assert.deepEqual(Buffer.from(decoded.packet), frame.subarray(p.headerBytes));
+    }
+  }
 });
