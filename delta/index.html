@@ -30,11 +30,12 @@
       align-items: center;
       justify-content: space-between;
       gap: 18px;
-      padding: 20px 24px;
+      padding: 14px 20px;
       border-bottom: 1px solid var(--border);
       background: #1d1f2e;
     }
     h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0; }
+    header button { width: auto; padding: 8px 22px; }
     a { color: var(--accent); }
     main {
       display: grid;
@@ -59,6 +60,9 @@
       padding: 11px 12px;
       font: inherit;
     }
+    .row.repository { grid-template-columns: 1fr auto; align-items: center; }
+    .repository input { grid-column: 1 / -1; }
+    #browse { padding: 6px 12px; }
     input[type="checkbox"] { width: auto; }
     .row {
       display: grid;
@@ -186,10 +190,10 @@
   <main>
     <section>
       <form id="form">
-        <label>
-          工作目录 <button id="browse" type="button" class="secondary">选择目录</button>
+        <div class="repository row">
+          <label for="repo">工作目录</label><button id="browse" type="button" class="secondary">选择目录</button>
           <input id="repo" autocomplete="off" placeholder="C:\work\project">
-        </label>
+        </div>
         <div class="row">
           <label>
             版本控制
