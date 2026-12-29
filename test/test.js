@@ -192,7 +192,8 @@ test('protocol geometry and synchronized frame rates stay aligned', function() {
   assert.match(decodeWorker, /var blockIndex = frame\[6\]/);
   assert.match(encoder, /var physicalY = DATA_PHYSICAL_ROWS\[y\]/);
   assert.match(decodeWorker, /var physicalY = DATA_PHYSICAL_ROWS\[gy\]/);
-  assert.match(encoder, /id="fps"[^>]*max="30"[^>]*value="30"/);
+  assert.match(encoder, /id="fps"[^>]*max="30"[^>]*value="15"/);
+  assert.match(encoder, /id="fps-val">15<\/span>/);
   assert.match(encoder, /requestAnimationFrame\(playbackLoop\)/);
   assert.match(encoder, /playbackAccumulator\s*=\s*Math\.min\(playbackAccumulator\s*\+\s*elapsed,\s*interval\s*\*\s*2\)/);
   assert.match(encoder, /playbackAccumulator\s*>=\s*interval\s*&&\s*tickPlayback\(\)/);

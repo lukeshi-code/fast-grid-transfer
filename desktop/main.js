@@ -198,7 +198,12 @@ handle('collect', ['delta'], async (win, args, auto) => {
     const old = windows.get('encoder');
     if (old) {
       await confirm(win, '替换当前发送任务？', '当前播放将停止。已生成的增量包会保留在磁盘上。');
-      old.destroy();
+      if (!old.isDestroyed()) {
+        await new Promise(resolve => {
+          old.once('closed', resolve);
+          old.close();
+        });
+      }
     }
     sendArchive(result.tar);
   }

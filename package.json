@@ -1,11 +1,11 @@
 {
   "name": "fast-grid-transfer",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Offline four-color visual file transfer for Windows x64",
   "main": "desktop/main.js",
   "scripts": {
     "collect-changes": "node scripts/collect-changes.js",
-    "test": "node --test test/test.js test/receive.test.js test/desktop.test.js",
+    "test": "node --test test/test.js test/receive.test.js test/desktop.test.js test/streaming.test.js",
     "start": "electron .",
     "smoke": "node test/smoke.js",
     "dist": "node node_modules/electron/install.js && electron-builder --win portable --x64 --publish never --config.electronDist=node_modules/electron/dist",

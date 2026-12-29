@@ -13,7 +13,7 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
       packaged: app.isPackaged, log, error: error && String(error.stack || error) }));
     app.exit(error ? 1 : 0);
   };
-  setTimeout(() => finish(new Error('Timeout')), 55000);
+  setTimeout(() => finish(new Error('Timeout')), 75000);
   try {
     const view = async name => {
       const win = openView(name);
@@ -29,6 +29,7 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
     assert.ok(await pack.executeJavaScript('typeof buildPackage === "function" && !!repoInput'));
     const decoder = await view('decoder');
     const encoder = await view('encoder');
+    assert.deepEqual(await encoder.executeJavaScript('[fps, fpsInput.value, fpsVal.textContent]'), [15, '15', '15']);
     assert.equal(await decoder.executeJavaScript('window.grid.output()'), output);
     await decoder.executeJavaScript('initRaptor().then(() => !!RaptorDecoder)');
     log.push('launcher, delta, IPC and RaptorQ decoder loaded');
@@ -108,6 +109,19 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
       if (picker.open || stream || startBtn.disabled || disk.disabled) throw new Error('Picker cancellation failed');
     });
     log.push('capture cancellation passed');
+    const large = await run(encoder, async () => {
+      const pieces = Array(34).fill(new Uint8Array(1024 * 1024).fill(65));
+      loadSource({ type: 'load', file: new File(pieces, 'large.bin') });
+      for (let i = 0; i < 400 && (!meta || !frameCache[1]); i++) {
+        await new Promise(r => setTimeout(r, 50));
+      }
+      if (!meta || !frameCache[1]) throw new Error(encodeMeta.textContent);
+      const file = await (await navigator.storage.getDirectory()).getFileHandle(gzipCacheName);
+      return { kind: meta.compression, size: meta.compressedSize, cached: (await file.getFile()).size, name: gzipCacheName };
+    });
+    assert.equal(large.kind, 'gzip');
+    assert.equal(large.size, large.cached);
+    assert.ok(large.size > 0 && large.size < 64 * 1024);
     await decoder.executeJavaScript('startBtn.click()', true);
     await run(decoder, async () => {
       for (let i = 0; i < 80 && !picker.open; i++) await new Promise(r => setTimeout(r, 50));
@@ -121,8 +135,8 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
       return savedPath;
     });
     await encoder.executeJavaScript('stopPlayback()');
-    assert.deepEqual(fs.readFileSync(received), Buffer.from(original));
-    log.push('display media picker, live sender capture and verified receive passed');
+    assert.ok(fs.readFileSync(received).equals(Buffer.alloc(34 * 1024 * 1024, 65)));
+    log.push('15 FPS, display media picker, live 34 MiB gzip (' + large.size + ' bytes) and verified receive passed');
     const tar = Buffer.alloc(2048);
     tar.write('./files/test.txt');
     tar.write('00000000004', 124);
@@ -133,7 +147,17 @@ module.exports = async function smoke({ app, home, openView, sendArchive, task, 
     const applied = await task('apply', { root: output, bytes: tar, deletes: false });
     assert.equal(applied.counts.copied, 1);
     assert.equal(fs.readFileSync(path.join(output, 'test.txt'), 'utf8'), 'test');
-    openView('encoder').destroy();
+    const sendingWindow = openView('encoder');
+    await new Promise(resolve => {
+      sendingWindow.once('closed', resolve);
+      sendingWindow.close();
+    });
+    assert.equal(await run(decoder, async name => {
+      const root = await navigator.storage.getDirectory();
+      try { await root.getFileHandle(name); return false; }
+      catch (error) { return error.name === 'NotFoundError'; }
+    }, large.name), true);
+    log.push('temporary gzip removed after closing the sender');
     const file = path.join(output, '增量 check.tar');
     fs.writeFileSync(file, tar);
     const sender = sendArchive(file);

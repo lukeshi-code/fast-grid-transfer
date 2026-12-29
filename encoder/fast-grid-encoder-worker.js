@@ -16,9 +16,7 @@ var RAPTOR_CHUNK_BYTES = 16 * 1024 * 1024;
 var MAX_RAPTOR_BLOCKS = 255;
 var PACKET_CACHE_BLOCKS = 2;
 var RAPTOR_PREFETCH_SYMBOLS = 64;
-// Compression needs a complete input buffer in current browser APIs.  Keep it
-// for quick, small transfers, but do not make loading a multi-GB file depend on
-// allocating several full-size copies of that file.
+// Small payloads stay in memory. Large gzip streams need seekable storage for replay.
 var LARGE_FILE_STREAM_THRESHOLD = 32 * 1024 * 1024;
 var HASH_READ_BYTES = 4 * 1024 * 1024;
 
@@ -32,7 +30,6 @@ var rqMtu = P.payloadBytes - 4;
 var payloadSegments = [];
 var streamHeader = null;
 var streamBytes = null;
-var streamedPayload = false;
 var streamLength = 0;
 var sourceSymbols = 0;
 var repairPacketsPerBlock = 0;
@@ -93,6 +90,7 @@ async function loadFolder(files) {
 }
 
 async function prepareStream(name, size, prepareStartedAt) {
+  if (size > 0xffffffff) throw new Error('当前文件头仅支持小于 4 GiB 的文件或 TAR 包。');
   postPrepareProgress('Reading source', sourceKind === 'folder' ? sourceFileCount + ' files' : name, 10, prepareStartedAt);
   var raptorPromise = initRaptor();
   generateTransferId();
@@ -108,38 +106,42 @@ async function prepareStream(name, size, prepareStartedAt) {
   writeU32(streamHeader, 12, 32);
   streamHeader.set(nameBytes, 48);
 
-  postPrepareProgress('Calculating SHA-256', formatBytes(size), 35, prepareStartedAt);
+  postPrepareProgress('计算 SHA-256', formatBytes(size), 35, prepareStartedAt);
   var digest;
-  var transferBytes = null;
-  streamedPayload = size > LARGE_FILE_STREAM_THRESHOLD;
-  if (streamedPayload) {
-    digest = await hashPayloadIncrementally(size, prepareStartedAt);
-    compressionKind = 'none';
-    compressedSize = size;
-    streamHeader.set(digest, 16);
-    streamLength = streamHeader.length + size;
+  var compressionNote = '';
+  var transferBytes;
+  if (size > LARGE_FILE_STREAM_THRESHOLD) {
+    var result = await prepareLargePayload(size, prepareStartedAt);
+    digest = result.digest;
+    compressionNote = result.note;
+    compressionKind = result.file ? 'gzip' : 'none';
+    compressedSize = result.file ? result.file.size : size;
+    if (result.file) {
+      payloadSegments = [{ type: 'file', file: result.file, offset: 0, length: compressedSize }];
+    }
     streamBytes = null;
-    postPrepareProgress('Using on-demand file blocks', formatBytes(size) + ', no full-file copy', 62, prepareStartedAt);
   } else {
     var sourceBytes = await materializePayload(size);
     digest = new Uint8Array(await crypto.subtle.digest('SHA-256', sourceBytes));
-    postPrepareProgress('Compressing stream', formatBytes(size), 55, prepareStartedAt);
+    postPrepareProgress('压缩数据', formatBytes(size), 55, prepareStartedAt);
     transferBytes = await maybeCompress(sourceBytes);
     compressionKind = transferBytes === sourceBytes ? 'none' : 'gzip';
     compressedSize = transferBytes.length;
-    if (compressionKind === 'gzip') streamFlags |= FLAG_GZIP;
-    streamHeader.set(digest, 16);
-    streamHeader[5] = streamFlags;
-    streamBytes = new Uint8Array(streamHeader.length + transferBytes.length);
-    streamLength = streamBytes.length;
+  }
+  if (compressionKind === 'gzip') streamFlags |= FLAG_GZIP;
+  streamHeader[5] = streamFlags;
+  streamHeader.set(digest, 16);
+  streamLength = streamHeader.length + compressedSize;
+  if (transferBytes) {
+    streamBytes = new Uint8Array(streamLength);
     streamBytes.set(streamHeader, 0);
     streamBytes.set(transferBytes, streamHeader.length);
   }
 
   buildRaptorBlocks();
-  postPrepareProgress('Initializing RaptorQ', raptorBlocks.length + ' chunks, ' + totalSourceSymbols + ' source symbols', 75, prepareStartedAt);
+  postPrepareProgress('初始化 RaptorQ', raptorBlocks.length + ' 个数据块，' + totalSourceSymbols + ' 个源符号', 75, prepareStartedAt);
   await raptorPromise;
-  postPrepareProgress('Preparing first RaptorQ chunk', raptorBlocks.length + ' chunks total', 88, prepareStartedAt);
+  postPrepareProgress('准备第一个 RaptorQ 块', '共 ' + raptorBlocks.length + ' 块', 88, prepareStartedAt);
   await getBlockPackets(0);
 
   self.postMessage({
@@ -149,6 +151,7 @@ async function prepareStream(name, size, prepareStartedAt) {
       fileSize: fileSize,
       kind: sourceKind,
       compression: compressionKind,
+      compressionNote: compressionNote,
       compressedSize: compressedSize,
       streamLength: streamLength,
       totalFrames: totalSourceSymbols,
@@ -182,18 +185,69 @@ async function materializePayload(size) {
   return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
 
-async function hashPayloadIncrementally(size, startedAt) {
+// Feed gzip and the original-file hash from the same bounded reads. A failed
+// temporary write must not interrupt hashing or change the raw source segments.
+async function hashPayloadIncrementally(size, startedAt, gzip) {
   var hash = new Sha256();
   var total = Math.max(1, size);
   for (var offset = 0; offset < size; offset += HASH_READ_BYTES) {
     var length = Math.min(HASH_READ_BYTES, size - offset);
-    hash.update(await readPayloadRange(offset, length));
+    var bytes = await readPayloadRange(offset, length);
+    hash.update(bytes);
+    if (gzip && !gzip.failed) {
+      try { await gzip.writer.write(bytes); }
+      catch (_) { gzip.failed = true; }
+    }
     var percent = 35 + Math.floor(((offset + length) / total) * 23);
-    postPrepareProgress('Calculating SHA-256', formatBytes(offset + length) + ' / ' + formatBytes(size), percent, startedAt);
+    postPrepareProgress(gzip && !gzip.failed ? '流式压缩并计算 SHA-256' : '计算 SHA-256',
+      formatBytes(offset + length) + ' / ' + formatBytes(size), percent, startedAt);
     // Let cancellation/reload messages and progress painting run between disk reads.
     if (offset + length < size) await new Promise(function(resolve) { setTimeout(resolve, 0); });
   }
   return hash.digest();
+}
+
+async function prepareLargePayload(size, startedAt) {
+  var gzipCacheName = 'grid-send-' + crypto.randomUUID() + '.gz';
+  self.postMessage({ type: 'cache', name: gzipCacheName });
+  var root, handle, gzip, keep = false;
+  try {
+    try {
+      root = await navigator.storage.getDirectory();
+      handle = await root.getFileHandle(gzipCacheName, { create: true });
+      var compressor = new CompressionStream('gzip');
+      var sink = await handle.createWritable();
+      gzip = { writer: compressor.writable.getWriter(), failed: false };
+      // Drain concurrently. Waiting for all input before reading would deadlock
+      // on stream backpressure and accumulate the compressed bytes in memory.
+      gzip.done = compressor.readable.pipeTo(sink).catch(function() { gzip.failed = true; });
+    } catch (_) { gzip = null; }
+
+    var digest = await hashPayloadIncrementally(size, startedAt, gzip);
+    if (gzip && !gzip.failed) {
+      try {
+        await gzip.writer.close();
+        await gzip.done;
+        if (!gzip.failed) {
+          var file = await handle.getFile();
+          if (file.size && file.size + 32 < size) {
+            keep = true;
+            return { digest: digest, file: file, note: '' };
+          }
+          if (file.size) return { digest: digest, note: '压缩无收益，按原始大小发送' };
+        }
+      } catch (_) { /* Keep the original, seekable source on a cache failure. */ }
+    }
+    return { digest: digest, note: '压缩缓存不可用，按原始大小发送' };
+  } finally {
+    if (!keep && handle) {
+      if (gzip) {
+        await gzip.writer.abort().catch(function() {});
+        await gzip.done;
+      }
+      await root.removeEntry(gzipCacheName).catch(function() {});
+    }
+  }
 }
 
 function postPrepareProgress(stage, detail, percent, startedAt) {

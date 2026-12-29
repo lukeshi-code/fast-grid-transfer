@@ -139,8 +139,8 @@
     <input id="file" type="file" hidden>
     <input id="folder" type="file" webkitdirectory multiple hidden>
 
-    <label for="fps">FPS: <span id="fps-val">30</span></label>
-    <input id="fps" type="range" min="1" max="30" value="30">
+    <label for="fps">FPS: <span id="fps-val">15</span></label>
+    <input id="fps" type="range" min="1" max="30" value="15">
 
     <div class="actions">
       <button id="play" disabled>播放</button>
@@ -232,6 +232,7 @@
     });
     var logicalBasePixels = buildLogicalBasePixels();
     var worker = createEncoderWorker();
+    var gzipCacheName = '';
 
     var meta = null;
     var frameIndex = 0;
@@ -274,6 +275,7 @@
 
     function handleWorkerMessage(event) {
       var msg = event.data;
+      if (msg.type === 'cache') gzipCacheName = msg.name;
       if (msg.type === 'prepare-progress') {
         prepareStage = msg.stage;
         prepareDetail = msg.detail || '';
@@ -291,7 +293,13 @@
         lastDrawnFrames = [];
         resetRuntimeRates();
         fileMeta.textContent = meta.name;
-        encodeMeta.textContent = formatSize(meta.fileSize) + ' source, ' + formatSize(meta.streamLength) + ' transfer stream, ' + meta.totalFrames + ' source symbols, ' + meta.payloadBytes + ' bytes/frame/grid, 2-grid RaptorQ ' + DATA_COLS + 'x' + DATA_ROWS + ' segmented 4-color, ' + meta.raptorBlocks + ' chunks' + (meta.compression === 'gzip' ? ', gzip ' + formatSize(meta.compressedSize) : '') + (meta.kind === 'folder' ? ', ' + meta.sourceFileCount + ' files, folder tar' : '') + ', prepared in ' + (meta.prepareMs / 1000).toFixed(1) + 's';
+        var compression = meta.compression === 'gzip'
+          ? 'gzip 后 ' + formatSize(meta.compressedSize) + '，节省 ' + ((1 - meta.compressedSize / meta.fileSize) * 100).toFixed(1) + '%'
+          : meta.compressionNote || '原始数据';
+        encodeMeta.textContent = '原始大小 ' + formatSize(meta.fileSize) + ' · ' + compression +
+          ' · 传输 ' + formatSize(meta.streamLength) + ' · ' + meta.raptorBlocks + ' 个 RaptorQ 块' +
+          (meta.kind === 'folder' ? ' · ' + meta.sourceFileCount + ' 个文件' : '') +
+          ' · 准备耗时 ' + (meta.prepareMs / 1000).toFixed(1) + ' 秒';
         playBtn.disabled = !markersReady;
         pauseBtn.disabled = !markersReady;
         if (!markersReady) encodeMeta.textContent += ', loading 8 AprilTag markers';
@@ -326,8 +334,33 @@
       return nextWorker;
     }
 
-    function restartEncoderWorker() {
+    async function releaseEncoder() {
       if (worker) worker.terminate();
+      var name = gzipCacheName;
+      gzipCacheName = '';
+      if (!name) return;
+      // A cancelled writer can hold its lock briefly after worker termination.
+      for (var wait of [0, 80, 300]) {
+        if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+        try {
+          var root = await navigator.storage.getDirectory();
+          await root.removeEntry(name);
+          return;
+        } catch (err) {
+          if (err.name === 'NotFoundError') return;
+        }
+      }
+    }
+
+    window.addEventListener('beforeunload', function(event) {
+      if (!gzipCacheName) return;
+      event.returnValue = false;
+      stopPlayback();
+      releaseEncoder().finally(() => window.close());
+    });
+
+    function restartEncoderWorker() {
+      releaseEncoder();
       worker = createEncoderWorker();
     }
 
